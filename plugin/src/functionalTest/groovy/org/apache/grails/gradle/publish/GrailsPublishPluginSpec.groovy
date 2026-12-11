@@ -654,6 +654,28 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         result.output.contains("Project subproject2 will be a release.")
     }
 
+    def "a release of several projects says once, not for each project, how it is signed - #description"() {
+        given: 'a build publishing two projects'
+        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-all')
+        runner = setGradleProperty('projectVersion', '0.0.1', runner)
+        environment.each { String name, String value ->
+            runner = addEnvironmentVariable(name, value, runner)
+        }
+
+        when: 'the release is built'
+        def result = executeTask('assemble', runner)
+
+        then: 'each message about the release is logged once'
+        assertTaskSuccess('assemble', result)
+        messages.collectEntries { [it, result.output.count(it)] } == messages.collectEntries { [it, 1] }
+
+        where:
+        description                        | environment                      | messages
+        'with the gpg command'             | [:]                              | ['Signing is enabled due to release configuration.', 'No keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.']
+        'with a keyring file'              | [SIGNING_KEYRING: 'secring.gpg'] | ['Signing is enabled due to release configuration.', 'Keyring file has been specified. Using java to sign.']
+        'released by environment variable' | [GRAILS_PUBLISH_RELEASE: 'true'] | ['Environment Variable `GRAILS_PUBLISH_RELEASE` detected - using variable instead of project version.', 'Signing is enabled due to release configuration.']
+    }
+
     def "organization in pom test"() {
         given:
         File tempDir = File.createTempDir("organization")
