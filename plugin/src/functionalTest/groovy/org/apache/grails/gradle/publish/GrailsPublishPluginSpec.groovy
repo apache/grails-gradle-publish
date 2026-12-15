@@ -377,7 +377,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         assertTaskSuccess("assemble", result)
         assertBuildSuccess(result, ["compileJava", "compileGroovy", "processResources", "classes", "jar", "groovydoc", "javadoc", "javadocJar", "sourcesJar"])
 
-        result.output.contains("Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1-M1.")
+        !result.output.contains("Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1-M1.")
     }
 
     def "gradle config works when not publishing - milestone - maven publish - plugins-block - child-project-with-unrelated-parent - eval parent"() {
@@ -397,7 +397,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         assertTaskSuccess("assemble", result)
         assertBuildSuccess(result, ["compileJava", "compileGroovy", "processResources", "classes", "jar", "groovydoc", "javadoc", "javadocJar", "sourcesJar"])
 
-        result.output.contains("Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1-M1.")
+        !result.output.contains("Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1-M1.")
     }
 
     def "gradle config works when not publishing - milestone - maven publish - plugins-block - child-project-with-unrelated-parent - eval child"() {
@@ -417,7 +417,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         assertTaskSuccess("assemble", result)
         assertBuildSuccess(result, ["compileJava", "compileGroovy", "processResources", "classes", "jar", "groovydoc", "javadoc", "javadocJar", "sourcesJar"])
 
-        result.output.contains("Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1-M1.")
+        !result.output.contains("Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1-M1.")
     }
 
     @PendingFeature(reason = "Failed to apply plugin class 'io.github.gradlenexus.publishplugin.NexusPublishPlugin'")
@@ -460,6 +460,28 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         assertBuildSuccess(result, ["compileJava", "compileGroovy", "processResources", "classes", "jar", "groovydoc", "javadoc", "javadocJar", "sourcesJar"])
 
         !result.output.contains("does not have a version defined. Using the gradle property `projectVersion` to assume version is ")
+    }
+
+    def "a project that sets its version after applying the plugin is checked against projectVersion once it is evaluated - #description"() {
+        given: 'a project applying the plugin in its plugins block'
+        final runner = setGradleProperty('projectVersion', projectVersion, setupTestResourceProject('plugins-block', 'child-project-with-unrelated-parent'))
+        final buildFile = new File(runner.projectDir, 'build.gradle')
+        buildFile.text = buildFile.text.replace('version = projectVersion', versionAssignment)
+
+        when:
+        final result = executeTask('assemble', runner)
+
+        then: 'only a version that is missing from a release, or that disagrees with projectVersion, is reported'
+        assertTaskSuccess('assemble', result)
+        result.output.findAll(/Project subproject1 (does not have|has the version) .*/) == warnings
+
+        where:
+        description                      | projectVersion   | versionAssignment            | warnings
+        'set to projectVersion'          | '0.0.1'          | 'version = projectVersion'   | []
+        'never set, in a release'        | '0.0.1'          | ''                           | ['Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1.']
+        'never set, in a snapshot'       | '0.0.1-SNAPSHOT' | ''                           | []
+        'set to a snapshot in a release' | '0.0.1'          | "version = '0.0.2-SNAPSHOT'" | ['Project subproject1 has the version 0.0.2-SNAPSHOT, but is published as a release: it had no version when the Grails Publish plugin was applied, so the plugin used the gradle property `projectVersion`, 0.0.1.']
+        'set to a release in a snapshot' | '0.0.1-SNAPSHOT' | "version = '0.0.1'"          | ['Project subproject1 has the version 0.0.1, but is published as a snapshot: it had no version when the Grails Publish plugin was applied, so the plugin used the gradle property `projectVersion`, 0.0.1-SNAPSHOT.']
     }
 
     @PendingFeature(reason = "lazy eval and maven publish local cannot be distinguished between normal publish")

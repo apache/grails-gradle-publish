@@ -181,6 +181,11 @@ new repository's final name enable this credential lookup.
 
 By default, a `release` or `snapshot` build is determined by the `project.version` or `projectVersion` gradle property. To override this behavior, use the environment variable `GRAILS_PUBLISH_RELEASE` with a boolean value to indicate if the build is a `release` or `snapshot`.
 
+The plugin decides this when it is applied. A project that has no version yet at that point, such as one that applies
+the plugin in its `plugins` block and sets `version` further down its build script, is decided from `projectVersion`.
+Once the project is evaluated, the plugin warns if a release project still has no version, or if its version is a
+snapshot where `projectVersion` is not, or the other way round.
+
 ### Grails Plugin Descriptors
 
 A Grails plugin project publishes its `META-INF/grails-plugin.xml` descriptor as an extra artifact with the `plugin`
