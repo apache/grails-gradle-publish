@@ -1051,7 +1051,12 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
      * build publishing many projects, the same lines for each of them bury the rest of its output. A project that
      * publishes differently from the others still logs its own message, once.
      */
-    private static void lifecycleOncePerBuild(Project project, String message) {
+    private void lifecycleOncePerBuild(Project project, String message) {
+        if (buildFeatures.isolatedProjects.active.get()) {
+            // the extensions of the build cannot be accessed, so each project logs its own messages
+            LOG.lifecycle(message)
+            return
+        }
         ExtraPropertiesExtension buildProperties = project.gradle.extensions.extraProperties
         if (!buildProperties.has(LIFECYCLE_MESSAGES_LOGGED)) {
             buildProperties.set(LIFECYCLE_MESSAGES_LOGGED, new HashSet<String>())
