@@ -183,8 +183,8 @@ By default, a `release` or `snapshot` build is determined by the `project.versio
 
 The plugin decides this when it is applied. A project that has no version yet at that point, such as one that applies
 the plugin in its `plugins` block and sets `version` further down its build script, is decided from `projectVersion`.
-Once the project is evaluated, the plugin warns if a release project still has no version, or if its version is a
-snapshot where `projectVersion` is not, or the other way round.
+Once the project is evaluated, the plugin warns if the project still has no version, which it would publish as
+`unspecified`, or if its version is a snapshot where `projectVersion` is not, or the other way round.
 
 ### Grails Plugin Descriptors
 

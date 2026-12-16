@@ -265,11 +265,7 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         project.afterEvaluate {
             final boolean assumedSnapshot = assumedVersion.endsWith('SNAPSHOT')
             if (project.version == Project.DEFAULT_VERSION) {
-                if (assumedSnapshot) {
-                    LOG.info('Project {} does not have a version defined. Using the gradle property `projectVersion` to assume version is {}.', project.name, assumedVersion)
-                } else {
-                    LOG.warn('Project {} does not have a version defined. Using the gradle property `projectVersion` to assume version is {}.', project.name, assumedVersion)
-                }
+                LOG.warn('Project {} does not have a version defined. Using the gradle property `projectVersion` to assume version is {}.', project.name, assumedVersion)
             } else if (project.version.toString().endsWith('SNAPSHOT') != assumedSnapshot) {
                 LOG.warn('Project {} has the version {}, but is published as a {}: it had no version when the Grails Publish plugin was applied, so the plugin used the gradle property `projectVersion`, {}.',
                         project.name, project.version, assumedSnapshot ? 'snapshot' : 'release', assumedVersion)

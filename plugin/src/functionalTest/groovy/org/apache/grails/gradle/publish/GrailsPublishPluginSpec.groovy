@@ -462,16 +462,17 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         !result.output.contains("does not have a version defined. Using the gradle property `projectVersion` to assume version is ")
     }
 
-    def "a project that sets its version after applying the plugin is checked against projectVersion once it is evaluated - #description"() {
-        given: 'a project applying the plugin in its plugins block'
-        final runner = setGradleProperty('projectVersion', projectVersion, setupTestResourceProject('plugins-block', 'child-project-with-unrelated-parent'))
+    def "a project that sets its version after applying the plugin is checked against projectVersion once it is evaluated - #description (Isolated Projects: #isolatedProjects)"() {
+        given: 'a project applying the plugin in its plugins block, released with MAVEN_PUBLISH, which works with Isolated Projects'
+        var runner = setGradleProperty('projectVersion', projectVersion, setupTestResourceProject('plugins-block', 'child-project-with-unrelated-parent'))
+        runner = setGradleProperty('releasePublishType', 'MAVEN_PUBLISH', runner)
         final buildFile = new File(runner.projectDir, 'build.gradle')
         buildFile.text = buildFile.text.replace('version = projectVersion', versionAssignment)
 
         when:
-        final result = executeTask('assemble', runner)
+        final result = executeTask('assemble', isolatedProjects ? ['-Dorg.gradle.unsafe.isolated-projects=true'] : [], runner)
 
-        then: 'only a version that is missing from a release, or that disagrees with projectVersion, is reported'
+        then: 'only a version that is missing, or that disagrees with projectVersion, is reported'
         assertTaskSuccess('assemble', result)
         result.output.findAll(/Project subproject1 (does not have|has the version) .*/) == warnings
 
@@ -479,9 +480,12 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         description                      | projectVersion   | versionAssignment            | warnings
         'set to projectVersion'          | '0.0.1'          | 'version = projectVersion'   | []
         'never set, in a release'        | '0.0.1'          | ''                           | ['Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1.']
-        'never set, in a snapshot'       | '0.0.1-SNAPSHOT' | ''                           | []
+        'never set, in a snapshot'       | '0.0.1-SNAPSHOT' | ''                           | ['Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1-SNAPSHOT.']
         'set to a snapshot in a release' | '0.0.1'          | "version = '0.0.2-SNAPSHOT'" | ['Project subproject1 has the version 0.0.2-SNAPSHOT, but is published as a release: it had no version when the Grails Publish plugin was applied, so the plugin used the gradle property `projectVersion`, 0.0.1.']
         'set to a release in a snapshot' | '0.0.1-SNAPSHOT' | "version = '0.0.1'"          | ['Project subproject1 has the version 0.0.1, but is published as a snapshot: it had no version when the Grails Publish plugin was applied, so the plugin used the gradle property `projectVersion`, 0.0.1-SNAPSHOT.']
+
+        combined:
+        isolatedProjects << [false, true]
     }
 
     @PendingFeature(reason = "lazy eval and maven publish local cannot be distinguished between normal publish")
