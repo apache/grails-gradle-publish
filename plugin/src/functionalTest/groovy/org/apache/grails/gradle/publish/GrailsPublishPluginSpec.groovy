@@ -654,6 +654,51 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         result.output.contains("Project subproject2 will be a release.")
     }
 
+    def "a release of several projects says once, not for each project, how it is signed - #description"() {
+        given: 'a build publishing two projects'
+        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-all')
+        runner = setGradleProperty('projectVersion', '0.0.1', runner)
+        environment.each { String name, String value ->
+            runner = addEnvironmentVariable(name, value, runner)
+        }
+
+        when: 'the release is built'
+        def result = executeTask('assemble', runner)
+
+        then: 'each message about the release is logged once'
+        assertTaskSuccess('assemble', result)
+        messages.collectEntries { [it, result.output.count(it)] } == messages.collectEntries { [it, 1] }
+
+        where:
+        description                        | environment                      | messages
+        'with the gpg command'             | [:]                              | ['Signing is enabled due to release configuration.', 'No keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.']
+        'with a keyring file'              | [SIGNING_KEYRING: 'secring.gpg'] | ['Signing is enabled due to release configuration.', 'Keyring file has been specified. Using java to sign.']
+        'released by environment variable' | [GRAILS_PUBLISH_RELEASE: 'true'] | ['Environment Variable `GRAILS_PUBLISH_RELEASE` detected - using variable instead of project version.', 'Signing is enabled due to release configuration.']
+    }
+
+    def "a single project with Isolated Projects enabled logs how it is released - #description"() {
+        given: 'a single project, since a build of several projects cannot apply the plugin with Isolated Projects'
+        var runner = setGradleProperty('projectVersion', '0.0.1', setupTestResourceProject('other-artifacts', 'simple-project'))
+        gradleProperties.each { String name, String value ->
+            runner = setGradleProperty(name, value, runner)
+        }
+        environment.each { String name, String value ->
+            runner = addEnvironmentVariable(name, value, runner)
+        }
+
+        when: 'the project is built with Isolated Projects'
+        final result = executeTask('assemble', ['-Dorg.gradle.unsafe.isolated-projects=true'], runner)
+
+        then: 'each message about the release is logged once'
+        assertTaskSuccess('assemble', result)
+        messages.collectEntries { [it, result.output.count(it)] } == messages.collectEntries { [it, 1] }
+
+        where:
+        description                                | gradleProperties                      | environment                       | messages
+        'a release published with MAVEN_PUBLISH'   | [releasePublishType: 'MAVEN_PUBLISH'] | [:]                               | ['Signing is enabled due to release configuration.', 'No keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.']
+        'a snapshot set by GRAILS_PUBLISH_RELEASE' | [:]                                   | [GRAILS_PUBLISH_RELEASE: 'false'] | ['Environment Variable `GRAILS_PUBLISH_RELEASE` detected - using variable instead of project version.']
+    }
+
     def "organization in pom test"() {
         given:
         File tempDir = File.createTempDir("organization")
