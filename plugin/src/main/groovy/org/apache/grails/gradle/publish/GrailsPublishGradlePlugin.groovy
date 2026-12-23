@@ -257,6 +257,25 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         null
     }
 
+    /**
+     * A project that has no version when the plugin is applied is set up as a release or a snapshot from the
+     * `projectVersion` property. That is expected when the project sets its version after applying the plugin, as a
+     * build script with the plugin in its `plugins` block does, or a project whose root project applies the plugin in
+     * a `subprojects` block. So the version is checked once the project is evaluated, and the project is reported only
+     * if it still has none, or if its version is a release where `projectVersion` is a snapshot, or the other way round.
+     */
+    private static void checkAssumedVersion(Project project, String assumedVersion) {
+        project.afterEvaluate {
+            final boolean assumedSnapshot = assumedVersion.endsWith('SNAPSHOT')
+            if (project.version == Project.DEFAULT_VERSION) {
+                LOG.warn('Project {} does not have a version defined. Using the gradle property `projectVersion` to assume version is {}.', project.name, assumedVersion)
+            } else if (project.version.toString().endsWith('SNAPSHOT') != assumedSnapshot) {
+                LOG.warn('Project {} has the version {}, but is published as a {}: it had no version when the Grails Publish plugin was applied, so the plugin used the gradle property `projectVersion`, {}.',
+                        project.name, project.version, assumedSnapshot ? 'snapshot' : 'release', assumedVersion)
+            }
+        }
+    }
+
     @Override
     void apply(Project project) {
         LOG.info('Applying Grails Publish Gradle Plugin for `{}`...', project.name)
@@ -291,11 +310,7 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             isRelease = !isSnapshot
 
             if (project.version == Project.DEFAULT_VERSION) {
-                if (isRelease) {
-                    LOG.warn('Project {} does not have a version defined. Using the gradle property `projectVersion` to assume version is {}.', project.name, detectedVersion)
-                } else {
-                    LOG.info('Project {} does not have a version defined. Using the gradle property `projectVersion` to assume version is {}.', project.name, detectedVersion)
-                }
+                checkAssumedVersion(project, detectedVersion)
             }
         }
 

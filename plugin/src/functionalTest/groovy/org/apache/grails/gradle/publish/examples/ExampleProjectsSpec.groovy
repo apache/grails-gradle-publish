@@ -173,6 +173,9 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         result.task(':extras:publishMavenPublicationToSonatypeRepository').outcome == TaskOutcome.SUCCESS
         result.task(':closeSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
 
+        and: 'the subprojects, which set their version after applying the plugin, are not reported as having none'
+        !result.output.contains('does not have a version defined')
+
         and: 'one staging repository holds both modules, signed'
         nexus.createdStagingRepositoryDescriptions == [description]
         nexus.stagingRepositoryState == 'closed'
