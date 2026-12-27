@@ -377,7 +377,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         assertTaskSuccess("assemble", result)
         assertBuildSuccess(result, ["compileJava", "compileGroovy", "processResources", "classes", "jar", "groovydoc", "javadoc", "javadocJar", "sourcesJar"])
 
-        result.output.contains("Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1-M1.")
+        !result.output.contains("Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1-M1.")
     }
 
     def "gradle config works when not publishing - milestone - maven publish - plugins-block - child-project-with-unrelated-parent - eval parent"() {
@@ -397,7 +397,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         assertTaskSuccess("assemble", result)
         assertBuildSuccess(result, ["compileJava", "compileGroovy", "processResources", "classes", "jar", "groovydoc", "javadoc", "javadocJar", "sourcesJar"])
 
-        result.output.contains("Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1-M1.")
+        !result.output.contains("Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1-M1.")
     }
 
     def "gradle config works when not publishing - milestone - maven publish - plugins-block - child-project-with-unrelated-parent - eval child"() {
@@ -417,7 +417,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         assertTaskSuccess("assemble", result)
         assertBuildSuccess(result, ["compileJava", "compileGroovy", "processResources", "classes", "jar", "groovydoc", "javadoc", "javadocJar", "sourcesJar"])
 
-        result.output.contains("Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1-M1.")
+        !result.output.contains("Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1-M1.")
     }
 
     @PendingFeature(reason = "Failed to apply plugin class 'io.github.gradlenexus.publishplugin.NexusPublishPlugin'")
@@ -460,6 +460,32 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         assertBuildSuccess(result, ["compileJava", "compileGroovy", "processResources", "classes", "jar", "groovydoc", "javadoc", "javadocJar", "sourcesJar"])
 
         !result.output.contains("does not have a version defined. Using the gradle property `projectVersion` to assume version is ")
+    }
+
+    def "a project that sets its version after applying the plugin is checked against projectVersion once it is evaluated - #description (Isolated Projects: #isolatedProjects)"() {
+        given: 'a project applying the plugin in its plugins block, released with MAVEN_PUBLISH, which works with Isolated Projects'
+        var runner = setGradleProperty('projectVersion', projectVersion, setupTestResourceProject('plugins-block', 'child-project-with-unrelated-parent'))
+        runner = setGradleProperty('releasePublishType', 'MAVEN_PUBLISH', runner)
+        final buildFile = new File(runner.projectDir, 'build.gradle')
+        buildFile.text = buildFile.text.replace('version = projectVersion', versionAssignment)
+
+        when:
+        final result = executeTask('assemble', isolatedProjects ? ['-Dorg.gradle.unsafe.isolated-projects=true'] : [], runner)
+
+        then: 'only a version that is missing, or that disagrees with projectVersion, is reported'
+        assertTaskSuccess('assemble', result)
+        result.output.findAll(/Project subproject1 (does not have|has the version) .*/) == warnings
+
+        where:
+        description                      | projectVersion   | versionAssignment            | warnings
+        'set to projectVersion'          | '0.0.1'          | 'version = projectVersion'   | []
+        'never set, in a release'        | '0.0.1'          | ''                           | ['Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1.']
+        'never set, in a snapshot'       | '0.0.1-SNAPSHOT' | ''                           | ['Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1-SNAPSHOT.']
+        'set to a snapshot in a release' | '0.0.1'          | "version = '0.0.2-SNAPSHOT'" | ['Project subproject1 has the version 0.0.2-SNAPSHOT, but is published as a release: it had no version when the Grails Publish plugin was applied, so the plugin used the gradle property `projectVersion`, 0.0.1.']
+        'set to a release in a snapshot' | '0.0.1-SNAPSHOT' | "version = '0.0.1'"          | ['Project subproject1 has the version 0.0.1, but is published as a snapshot: it had no version when the Grails Publish plugin was applied, so the plugin used the gradle property `projectVersion`, 0.0.1-SNAPSHOT.']
+
+        combined:
+        isolatedProjects << [false, true]
     }
 
     @PendingFeature(reason = "lazy eval and maven publish local cannot be distinguished between normal publish")
@@ -652,6 +678,51 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         result.output.contains("Environment Variable `GRAILS_PUBLISH_RELEASE` detected - using variable instead of project version.")
         result.output.contains("Project subproject1 will be a release.")
         result.output.contains("Project subproject2 will be a release.")
+    }
+
+    def "a release of several projects says once, not for each project, how it is signed - #description"() {
+        given: 'a build publishing two projects'
+        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-all')
+        runner = setGradleProperty('projectVersion', '0.0.1', runner)
+        environment.each { String name, String value ->
+            runner = addEnvironmentVariable(name, value, runner)
+        }
+
+        when: 'the release is built'
+        def result = executeTask('assemble', runner)
+
+        then: 'each message about the release is logged once'
+        assertTaskSuccess('assemble', result)
+        messages.collectEntries { [it, result.output.count(it)] } == messages.collectEntries { [it, 1] }
+
+        where:
+        description                        | environment                      | messages
+        'with the gpg command'             | [:]                              | ['Signing is enabled due to release configuration.', 'No keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.']
+        'with a keyring file'              | [SIGNING_KEYRING: 'secring.gpg'] | ['Signing is enabled due to release configuration.', 'Keyring file has been specified. Using java to sign.']
+        'released by environment variable' | [GRAILS_PUBLISH_RELEASE: 'true'] | ['Environment Variable `GRAILS_PUBLISH_RELEASE` detected - using variable instead of project version.', 'Signing is enabled due to release configuration.']
+    }
+
+    def "a single project with Isolated Projects enabled logs how it is released - #description"() {
+        given: 'a single project, since a build of several projects cannot apply the plugin with Isolated Projects'
+        var runner = setGradleProperty('projectVersion', '0.0.1', setupTestResourceProject('other-artifacts', 'simple-project'))
+        gradleProperties.each { String name, String value ->
+            runner = setGradleProperty(name, value, runner)
+        }
+        environment.each { String name, String value ->
+            runner = addEnvironmentVariable(name, value, runner)
+        }
+
+        when: 'the project is built with Isolated Projects'
+        final result = executeTask('assemble', ['-Dorg.gradle.unsafe.isolated-projects=true'], runner)
+
+        then: 'each message about the release is logged once'
+        assertTaskSuccess('assemble', result)
+        messages.collectEntries { [it, result.output.count(it)] } == messages.collectEntries { [it, 1] }
+
+        where:
+        description                                | gradleProperties                      | environment                       | messages
+        'a release published with MAVEN_PUBLISH'   | [releasePublishType: 'MAVEN_PUBLISH'] | [:]                               | ['Signing is enabled due to release configuration.', 'No keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.']
+        'a snapshot set by GRAILS_PUBLISH_RELEASE' | [:]                                   | [GRAILS_PUBLISH_RELEASE: 'false'] | ['Environment Variable `GRAILS_PUBLISH_RELEASE` detected - using variable instead of project version.']
     }
 
     def "organization in pom test"() {

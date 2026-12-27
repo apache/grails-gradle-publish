@@ -136,6 +136,9 @@ class GrailsPublishGradlePlugin implements Plugin<Project> {
     /** Set on the build once the Nexus staging repository transition tasks are marked, see apply */
     private static final String NEXUS_TRANSITION_TASKS_MARKED = 'grailsPublishNexusTransitionTasksMarked'
 
+    /** Set on the build to the messages {@link #lifecycleOncePerBuild} has logged */
+    private static final String LIFECYCLE_MESSAGES_LOGGED = 'grailsPublishLifecycleMessagesLogged'
+
     /**
      * Artifact types of the class and resource directory variants Gradle creates for a source set. The java
      * component leaves them out, since a directory cannot be published.
@@ -254,6 +257,25 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         null
     }
 
+    /**
+     * A project that has no version when the plugin is applied is set up as a release or a snapshot from the
+     * `projectVersion` property. That is expected when the project sets its version after applying the plugin, as a
+     * build script with the plugin in its `plugins` block does, or a project whose root project applies the plugin in
+     * a `subprojects` block. So the version is checked once the project is evaluated, and the project is reported only
+     * if it still has none, or if its version is a release where `projectVersion` is a snapshot, or the other way round.
+     */
+    private static void checkAssumedVersion(Project project, String assumedVersion) {
+        project.afterEvaluate {
+            final boolean assumedSnapshot = assumedVersion.endsWith('SNAPSHOT')
+            if (project.version == Project.DEFAULT_VERSION) {
+                LOG.warn('Project {} does not have a version defined. Using the gradle property `projectVersion` to assume version is {}.', project.name, assumedVersion)
+            } else if (project.version.toString().endsWith('SNAPSHOT') != assumedSnapshot) {
+                LOG.warn('Project {} has the version {}, but is published as a {}: it had no version when the Grails Publish plugin was applied, so the plugin used the gradle property `projectVersion`, {}.',
+                        project.name, project.version, assumedSnapshot ? 'snapshot' : 'release', assumedVersion)
+            }
+        }
+    }
+
     @Override
     void apply(Project project) {
         LOG.info('Applying Grails Publish Gradle Plugin for `{}`...', project.name)
@@ -276,7 +298,7 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             isRelease = Boolean.parseBoolean(System.getenv(ENVIRONMENT_VARIABLE_BASED_RELEASE))
             isSnapshot = !isRelease
 
-            LOG.lifecycle('Environment Variable `{}` detected - using variable instead of project version.', ENVIRONMENT_VARIABLE_BASED_RELEASE)
+            lifecycleOncePerBuild(project, "Environment Variable `${ENVIRONMENT_VARIABLE_BASED_RELEASE}` detected - using variable instead of project version.")
         } else {
             String detectedVersion = (project.version == Project.DEFAULT_VERSION ? (findProjectProperty(project, 'projectVersion', true) ?: Project.DEFAULT_VERSION) : project.version) as String
             if (detectedVersion == Project.DEFAULT_VERSION) {
@@ -288,11 +310,7 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             isRelease = !isSnapshot
 
             if (project.version == Project.DEFAULT_VERSION) {
-                if (isRelease) {
-                    LOG.warn('Project {} does not have a version defined. Using the gradle property `projectVersion` to assume version is {}.', project.name, detectedVersion)
-                } else {
-                    LOG.info('Project {} does not have a version defined. Using the gradle property `projectVersion` to assume version is {}.', project.name, detectedVersion)
-                }
+                checkAssumedVersion(project, detectedVersion)
             }
         }
 
@@ -320,15 +338,15 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         boolean localSigning = false
         String signingKeyId = findProjectProperty(project, 'signing.keyId') ?: System.getenv('SIGNING_KEY')
         if (isRelease) {
-            LOG.lifecycle('Signing is enabled due to release configuration.')
+            lifecycleOncePerBuild(project, 'Signing is enabled due to release configuration.')
             extraPropertiesExtension.set('signing.keyId', signingKeyId)
             String secringFile = findProjectProperty(project, 'signing.secretKeyRingFile') ?: System.getenv('SIGNING_KEYRING')
             if (!secringFile) {
-                LOG.lifecycle('No keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.')
+                lifecycleOncePerBuild(project, 'No keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.')
                 localSigning = true
                 extraPropertiesExtension.set('signing.gnupg.keyName', signingKeyId)
             } else {
-                LOG.lifecycle('Keyring file has been specified. Using java to sign.')
+                lifecycleOncePerBuild(project, 'Keyring file has been specified. Using java to sign.')
                 extraPropertiesExtension.set('signing.secretKeyRingFile', secringFile)
 
                 String signingPassphrase = findProjectProperty(project, 'signing.password') ?: System.getenv('SIGNING_PASSPHRASE')
@@ -1041,6 +1059,27 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
     protected static boolean isComponentAddedByJavaGradlePlugin(Project project, String publicationName) {
         GradlePluginDevelopmentExtension gradlePlugin = project.extensions.findByType(GradlePluginDevelopmentExtension)
         publicationName == 'pluginMaven' && gradlePlugin != null && gradlePlugin.automatedPublishing
+    }
+
+    /**
+     * Logs a message about how the build publishes once per build, not once for every project applying the plugin: in a
+     * build publishing many projects, the same lines for each of them bury the rest of its output. A project that
+     * publishes differently from the others still logs its own message, once.
+     */
+    private void lifecycleOncePerBuild(Project project, String message) {
+        if (buildFeatures.isolatedProjects.active.get()) {
+            // the extensions of the build cannot be accessed, so each project logs its own messages
+            LOG.lifecycle(message)
+            return
+        }
+        ExtraPropertiesExtension buildProperties = project.gradle.extensions.extraProperties
+        if (!buildProperties.has(LIFECYCLE_MESSAGES_LOGGED)) {
+            buildProperties.set(LIFECYCLE_MESSAGES_LOGGED, new HashSet<String>())
+        }
+        Set<String> logged = buildProperties.get(LIFECYCLE_MESSAGES_LOGGED) as Set<String>
+        if (logged.add(message)) {
+            LOG.lifecycle(message)
+        }
     }
 
     private static SourceSetContainer findSourceSets(Project project) {
