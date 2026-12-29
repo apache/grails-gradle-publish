@@ -47,10 +47,14 @@ or a signed release, staged and released on Nexus:
 
 ```shell
 cd examples/simple-library
-export NEXUS_PUBLISH_URL=https://ossrh-staging-api.central.sonatype.com/service/local/
+export NEXUS_PUBLISH_URL=https://repository.apache.org/service/local/
 export NEXUS_PUBLISH_USERNAME=... NEXUS_PUBLISH_PASSWORD=... NEXUS_PUBLISH_STAGING_PROFILE_ID=...
 export SIGNING_KEY=... SIGNING_KEYRING=/path/to/secring.gpg SIGNING_PASSPHRASE=...
-../../gradlew -PprojectVersion=1.2.3 publishToSonatype closeAndReleaseSonatypeStagingRepository
+../../gradlew -PprojectVersion=1.2.3 publish
+# the staging repository is now closed and can be verified; then either
+../../gradlew -PprojectVersion=1.2.3 releasePublications
+# or
+../../gradlew -PprojectVersion=1.2.3 dropPublications
 ```
 
 Every example accepts the same environment variables and project properties as any build using the plugin; see the
@@ -65,8 +69,9 @@ Project shapes
 | [java-library](java-library)                                     | A Java only project; the javadoc jar is built by the `javadoc` task.                                                                                                                             |
 | [kotlin-dsl](kotlin-dsl)                                         | Configuring the plugin from a `build.gradle.kts` build script (`setLicense`, `developer { }`, `organization { }`).                                                                               |
 | [multi-project-root-configured](multi-project-root-configured)   | The plugin applied and configured for every subproject from a `subprojects { }` block of the root build script; project dependencies; the `testRepositoryPath` repository and its aggregate task. |
-| [multi-project-per-subproject](multi-project-per-subproject)     | Each subproject applying the plugin in its own `plugins { }` block. Shows the root project applying the Nexus publish plugin itself, which this layout needs for Nexus publishing.               |
-| [multi-project-grails-core-layout](multi-project-grails-core-layout) | The layout of the grails-core build: the root applies the plugin to allow-listed subprojects before their own build scripts run; a shared convention script configures the extension; a Groovy module with `java-test-fixtures`, a BOM constraining the sibling modules (versions rewritten to Maven properties), a dependency-only starter without sources or javadoc, a Gradle plugin; a root aggregate task for the test repository; and a standalone `consumer/` build resolving everything that was published. |
+| [multi-project-per-subproject](multi-project-per-subproject)     | Each subproject applying the plugin in its own `plugins { }` block: which projects are published is decided in those projects. The root project applies and configures nothing.              |
+| [multi-project-isolated](multi-project-isolated)                 | The same with Gradle's Isolated Projects enabled: the root project applies `org.apache.grails.gradle.grails-publish-root`, and a subproject that does not apply the plugin is not published.     |
+| [multi-project-grails-core-layout](multi-project-grails-core-layout) | The layout of the grails-core build: the root applies the plugin to allow-listed subprojects before their own build scripts run; a shared convention script configures the extension; a Groovy module with `java-test-fixtures`, a BOM constraining the sibling modules (versions rewritten to Maven properties), a dependency-only starter (which still publishes its sources and javadoc jars, as Maven Central requires), a Gradle plugin; a root aggregate task for the test repository; and a standalone `consumer/` build resolving everything that was published. |
 | [extended-plugin](extended-plugin)                               | A subclass of the plugin overriding `getDefaultExtraArtifact` / `getDefaultClassifier` to publish an extra `-profile.yml` artifact, the way the Grails profile publishing plugin does.          |
 | [bom](bom)                                                       | A `java-platform` bill of materials: a pom only publication that keeps its `dependencyManagement` section, with a `pomCustomization`.                                                            |
 | [grails-plugin](grails-plugin)                                   | A project with a `META-INF/grails-plugin.xml` descriptor, published as the extra `-plugin.xml` artifact (classifier `plugin`).                                                                    |
@@ -79,25 +84,37 @@ Project shapes
 Publishing targets
 ------------------
 
-All of these are exercised on `simple-library` by `PublishTargetsSpec`; the Nexus ones run against a local
-WireMock endpoint (over TLS) implementing the Sonatype staging API, and the signed ones verify the signatures with
-the key the test generated.
+All of these are exercised by the functional tests (`PublishTargetsSpec`, `CentralPublishSpec`, `Nexus3PublishSpec`,
+`SigningScenariosSpec`, `MultiProjectPublishSpec`, `IsolatedProjectsSpec`) against local repository endpoints: real
+HTTP servers (over TLS) implementing the Nexus 2 staging API, the Nexus 3 staging API and the Maven Central Publisher
+API. The signed ones verify the signatures with the key the test generated.
 
-| Build state                      | Target                                   | How                                                                                                                          | Result                                                                                                    |
-|----------------------------------|------------------------------------------|------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------|
-| snapshot (`-SNAPSHOT` version)   | Maven repository (default)               | `MAVEN_PUBLISH_URL` (file, or https with `MAVEN_PUBLISH_USERNAME` / `MAVEN_PUBLISH_PASSWORD`); `./gradlew publish`           | timestamped snapshot artifacts, unsigned                                                                  |
-| snapshot                         | Nexus snapshot repository                | `-PsnapshotPublishType=NEXUS_PUBLISH`, `NEXUS_PUBLISH_*`; `./gradlew publishToSonatype`                                       | uploaded to `NEXUS_PUBLISH_SNAPSHOT_URL`, no staging repository                                           |
-| release                          | Nexus staging repository (default)       | `NEXUS_PUBLISH_*`, `SIGNING_KEY`, `SIGNING_KEYRING`, `SIGNING_PASSPHRASE`; `./gradlew publishToSonatype closeAndReleaseSonatypeStagingRepository` | a staging repository described by `NEXUS_PUBLISH_DESCRIPTION`, signed artifacts, closed and released       |
-| release, in separate builds      | Nexus staging repository                 | `initializeSonatypeStagingRepository`, then `-x initializeSonatypeStagingRepository findSonatypeStagingRepository publishToSonatype`, then `... closeSonatypeStagingRepository`, then `... releaseSonatypeStagingRepository` | the same, the way the grails-core release workflow does it                                                |
-| release, several builds          | one Nexus staging repository             | every build uses the same `NEXUS_PUBLISH_DESCRIPTION`; the first runs `publishToSonatype`, the others `-x initializeSonatypeStagingRepository findSonatypeStagingRepository publishToSonatype` | all modules land in the one staging repository (grails-core, grails-gradle and grails-forge do this)      |
-| release, signing disabled        | local Maven repository                   | `publishToMavenLocal` with the `Sign` tasks disabled                                                                         | the reproducible build check of grails-core: a release version, published locally, unsigned              |
-| release                          | Maven repository                         | `-PreleasePublishType=MAVEN_PUBLISH`, `MAVEN_PUBLISH_URL`, `SIGNING_*`; `./gradlew publish`                                    | signed release artifacts with `.asc` signatures                                                           |
-| release, signing disabled        | Maven repository                         | as above with the `Sign` tasks disabled (see `simple-library/build.gradle`)                                                  | unsigned release artifacts                                                                                |
-| release, no signing key          | any                                      | `SIGNING_KEY` unset                                                                                                          | the build fails before publishing: `A signing key is required to sign a release`                          |
-| release forced by the environment| Maven repository                         | `GRAILS_PUBLISH_RELEASE=true` with a `-SNAPSHOT` version                                                                     | the snapshot version is published signed                                                                  |
-| snapshot forced by the environment| Maven repository                        | `GRAILS_PUBLISH_RELEASE=false` with a release version                                                                        | the release version is published unsigned                                                                 |
-| any                              | local Maven repository (`~/.m2`)         | `./gradlew publishToMavenLocal` or its alias `./gradlew install`                                                             | unsigned artifacts in the local repository                                                                |
-| release, in a clean container    | Nexus staging repository, signed by `gpg`| `SIGNING_KEY` without `SIGNING_KEYRING`, the key in the gpg keyring (`signing.gnupg.*` properties apply). `ContainerizedReleaseSpec`: a Gradle + gpg image (built with Testcontainers) imports a throwaway key and runs the release, staging into the test's Nexus through an exposed host port | the grails-core release path (gpg import plus `SIGNING_KEY`) in an isolated environment                    |
+| Build state                       | Target                                  | How                                                                                                              | Result                                                                                       |
+|-----------------------------------|-----------------------------------------|------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------|
+| snapshot (`-SNAPSHOT` version)    | Maven repository (default)              | `MAVEN_PUBLISH_URL` (a directory, or https with `MAVEN_PUBLISH_USERNAME` / `MAVEN_PUBLISH_PASSWORD`); `./gradlew publish` | timestamped snapshot artifacts, unsigned; the versions already in the repository stay listed |
+| snapshot                          | Nexus 2 snapshot repository             | `-PsnapshotPublishType=NEXUS_PUBLISH`, `NEXUS_PUBLISH_*`; `./gradlew publish`                                    | uploaded to `NEXUS_PUBLISH_SNAPSHOT_URL`, no staging repository                              |
+| snapshot                          | Nexus 3 snapshot repository             | `-PsnapshotPublishType=NEXUS3_PUBLISH`, `NEXUS3_PUBLISH_*`; `./gradlew publish`                                  | uploaded to `NEXUS3_PUBLISH_SNAPSHOT_REPOSITORY`, untagged                                   |
+| snapshot                          | Maven Central snapshot repository       | `-PsnapshotPublishType=CENTRAL_PUBLISH`, `CENTRAL_PUBLISH_*`; `./gradlew publish`                                | uploaded as plain files                                                                      |
+| release                           | Nexus 2 staging repository (default)    | `NEXUS_PUBLISH_*`, `SIGNING_*`; `./gradlew publish`                                                              | a staging repository described by `NEXUS_PUBLISH_DESCRIPTION`, signed artifacts, closed      |
+| release, later                    | Nexus 2 staging repository              | `./gradlew releasePublications`, `dropPublications` or `publicationStatus`                                      | the closed staging repository is released, dropped or reported on                            |
+| release                           | Nexus 3 staging                         | `-PreleasePublishType=NEXUS3_PUBLISH`, `NEXUS3_PUBLISH_*`, `SIGNING_*`; `./gradlew publish`                      | signed artifacts in the staging repository, tagged                                           |
+| release, later                    | Nexus 3 staging                         | `./gradlew releasePublications` or `dropPublications`                                                           | everything with the tag is moved to the release repository, or deleted from staging          |
+| release                           | Maven Central                           | `-PreleasePublishType=CENTRAL_PUBLISH`, `CENTRAL_PUBLISH_*`, `SIGNING_*`; `./gradlew publish`                    | one signed bundle, validated by Maven Central, not published                                 |
+| release, later                    | Maven Central                           | `./gradlew releasePublications` or `dropPublications`                                                           | the deployment is published (permanently), or dropped                                        |
+| release, from another CI job      | any of the three                        | `GRAILS_PUBLISH_DEPLOYMENT_ID` set to the staging repository id, tag or deployment id                           | released or dropped without the record of the upload                                         |
+| release, several builds           | one staging repository or deployment    | every build sets the same `GRAILS_PUBLISH_STAGING_DIRECTORY`; all but the last run `stagePublications`, the last `publish` | all modules are uploaded together (grails-core, grails-gradle and grails-forge release this way) |
+| release                           | Maven repository                        | `-PreleasePublishType=MAVEN_PUBLISH`, `MAVEN_PUBLISH_URL`, `SIGNING_*`; `./gradlew publish`                      | signed release artifacts with `.asc` signatures                                              |
+| release, unsigned                 | Maven repository, Nexus                 | `GRAILS_PUBLISH_SIGN=false`, or the `Sign` tasks disabled (see `simple-library/build.gradle`)                    | unsigned release artifacts; Maven Central refuses them before the upload                     |
+| release, no signing key           | any                                     | no `SIGNING_*` set                                                                                               | the build fails before publishing: `A signing key is required to sign a release`             |
+| release forced by the environment | Maven repository                        | `GRAILS_PUBLISH_RELEASE=true` with a `-SNAPSHOT` version                                                         | the snapshot version is published signed                                                     |
+| snapshot forced by the environment| Maven repository                        | `GRAILS_PUBLISH_RELEASE=false` with a release version                                                            | the release version is published unsigned                                                    |
+| any                               | local Maven repository (`~/.m2`)        | `./gradlew publishToMavenLocal` or its alias `./gradlew install`                                                 | artifacts in the local repository; no remote repository is involved                          |
+| release, signing disabled         | local Maven repository                  | `publishToMavenLocal` with the `Sign` tasks disabled                                                             | the reproducible build check of grails-core: a release version, published locally, unsigned |
+| release, in a clean container     | Nexus 2 staging repository, signed by `gpg` | `SIGNING_KEY` without a key or keyring, the key in the gpg keyring. `ContainerizedReleaseSpec`: a Gradle + gpg image (built with Testcontainers) imports a throwaway key and runs the release | the gpg command path in an isolated environment                                              |
+
+Signing (see `SigningScenariosSpec`): an armored key in `SIGNING_SECRET_KEY`, with or without a passphrase and key id;
+a keyring file in `SIGNING_KEYRING`, with or without a passphrase; the `gpg` command; `GRAILS_PUBLISH_SIGN=false`; and
+a build configuring its own signatory.
 
 The tests run no external commands on the machine: keys and the TLS certificate are generated in process, and the
 only gpg involved runs inside the container of `ContainerizedReleaseSpec`. Docker is therefore required to run the
@@ -106,14 +123,15 @@ functional tests, as it is for the grails-core build.
 Things to know
 --------------
 
-- **Signing** applies to releases only. Release artifacts are signed with the keyring file when `SIGNING_KEYRING` is
-  set, and with the local `gpg` command otherwise; either way `SIGNING_KEY` is required.
-- **Nexus and multi-project builds.** The Nexus publish plugin can only be applied to the root project, and only
-  before the root project has been evaluated. When the Grails Publish plugin is applied from a `subprojects { }`
-  block this happens automatically. When it is applied in the build scripts of the subprojects, the root build
-  script has to apply and configure `io.github.gradle-nexus.publish-plugin` itself (see
-  `multi-project-per-subproject/build.gradle`). In both layouts the root project needs `version` set, because the
-  Nexus plugin decides between staging and snapshot publishing from the root project's version.
+- **Signing** applies to releases only. Release artifacts are signed in process with the key in
+  `SIGNING_SECRET_KEY`, or else the keyring file in `SIGNING_KEYRING`, and with the local `gpg` command otherwise.
+- **Multi-project builds.** A project is published if it applies the plugin, wherever that happens: in its own build
+  script, or from a `subprojects { }` block of the root. The root project needs no plugin, version or group for
+  publishing; the first project applying the plugin gives it the tasks that upload, release and drop. With Isolated
+  Projects, the root project applies `org.apache.grails.gradle.grails-publish-root` itself.
+- **All or one.** `./gradlew publish` uploads every publishing project of the build together, as one release;
+  `./gradlew :core:publish` publishes that project on its own, and `:core:releasePublications` or
+  `:core:dropPublications` then act on that release.
 - **Gradle plugins.** The plugin completes the `pluginMaven` publication of `java-gradle-plugin` on its own, in either
   application order (`gradle-plugin/build.gradle`).
 - **Additional publications.** The jar of a feature variant carries the source set name as its classifier; publish it
@@ -128,13 +146,13 @@ Things to know
   plugin logs this. A `gradle/*.gradle` script plugin cannot import `GrailsPublishExtension` (classes from a
   `plugins { }` block are not visible to script plugins), so configure the extension by name:
   `extensions.configure('grailsPublish') { it... }`, or use a binary convention plugin.
-- **Dependency-only projects.** Disable the `sourcesJar` and `javadocJar` tasks and their artifacts are left out of
-  the publication; call `java { withSourcesJar(); withJavadocJar() }` first so the tasks exist in the build script.
+- **Dependency-only projects.** A project without sources still publishes a sources and a javadoc jar, which Maven
+  Central requires next to every jar; they are simply empty. A release that lacks one is refused before it is
+  uploaded to Maven Central, with every missing file listed.
 - **Test fixtures.** A `java-test-fixtures` project publishes its fixtures as the `<artifactId>-test-fixtures`
   capability variant. Versions of fixture-only dependencies are resolved from the test fixtures classpaths, in the
   pom and in the Gradle module metadata.
 - **Repositories.** The test endpoints are served over TLS with a generated certificate that the builds trust through
-  the standard `javax.net.ssl.trustStore` system properties, the way a Nexus behind a private CA is used. A plain
-  http repository needs Gradle's `allowInsecureProtocol` opt-in, which the plugin does not set. Credentials
-  (`MAVEN_PUBLISH_USERNAME` / `PASSWORD`) must not be set for a `file:` repository, since Gradle rejects
-  authentication on the file protocol.
+  the standard `javax.net.ssl.trustStore` system properties, the way a Nexus behind a private CA is used. The plugin
+  refuses to publish over plain http to any host but the local machine, unless the build sets
+  `grailsPublishAllowInsecureProtocol=true`. Credentials are ignored for a `file:` repository or a directory.

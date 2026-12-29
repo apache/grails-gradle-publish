@@ -46,7 +46,7 @@ class PluginDescriptorSpec extends GradleSpecification {
 
         then: 'the descriptor is compiled, then published with the plugin classifier'
         result.task(':compileGroovy').outcome == TaskOutcome.SUCCESS
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
         Path module = repository.toPath().resolve('org/grails/example/grails-plugin-descriptor/0.0.1-SNAPSHOT')
         File descriptor = module.toFile().listFiles().find { it.name.endsWith('-plugin.xml') }
         descriptor != null
@@ -69,7 +69,7 @@ class PluginDescriptorSpec extends GradleSpecification {
         BuildResult result = executeTask('publish', runner)
 
         then: 'the publication has no descriptor artifact and publishes normally'
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
         Path module = repository.toPath().resolve('org/grails/example/grails-plugin-descriptor/0.0.1-SNAPSHOT')
         !module.toFile().listFiles().any { it.name.endsWith('-plugin.xml') }
         module.toFile().listFiles().any { it.name.endsWith('.jar') }

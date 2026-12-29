@@ -148,11 +148,18 @@ class AdditionalPublicationSpec extends GradleSpecification {
         File buildFile = new File(runner.projectDir, 'build.gradle')
         buildFile.text = buildFile.text.replace('if (isDirectoryVariant(it)) {', 'if (false) {')
 
-        when:
-        executeTask("assemble", runner)
+        when: 'the project is built without publishing'
+        def assembled = executeTask("assemble", runner)
 
-        then:
+        then: 'the publication is not looked at'
+        assertTaskSuccess("assemble", assembled)
+
+        when: 'it is published, even only to the staging directory'
+        executeTask("stagePublications", runner)
+
+        then: 'the build fails while it is configured, before anything is published'
         UnexpectedBuildFailure bf = thrown(UnexpectedBuildFailure)
+        !bf.buildResult.tasks*.path.any { it.contains('publish') }
         bf.buildResult.output.contains("Publication `cli` of root project 'additional-publication' contains the directory `build/classes/")
         bf.buildResult.output.contains('skip the variants whose artifact type is one of java-classes-directory, java-resources-directory')
     }

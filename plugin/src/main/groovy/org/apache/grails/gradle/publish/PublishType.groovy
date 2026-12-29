@@ -20,9 +20,31 @@ package org.apache.grails.gradle.publish
 
 import groovy.transform.CompileStatic
 
+/**
+ * Where a build publishes to. Chosen separately for snapshots and for releases with the properties
+ * {@code snapshotPublishType} and {@code releasePublishType}.
+ */
 @CompileStatic
 enum PublishType {
 
+    /** A plain Maven repository: Artifactory, Nexus Repository 3, a directory. Files are uploaded as they are. */
     MAVEN_PUBLISH,
-    NEXUS_PUBLISH
+
+    /**
+     * Sonatype Nexus Repository Manager with staging (Nexus 2 / Pro, e.g. repository.apache.org): a release is
+     * uploaded into a staging repository, which is closed and later released or dropped.
+     */
+    NEXUS_PUBLISH,
+
+    /**
+     * Sonatype Nexus Repository 3 with staging (licensed editions): a release is uploaded into a hosted repository
+     * and tagged, and later promoted by moving the tagged components to another hosted repository, or deleted.
+     */
+    NEXUS3_PUBLISH,
+
+    /**
+     * The Maven Central Publisher Portal: a release is uploaded as one deployment, validated, and later published
+     * or dropped.
+     */
+    CENTRAL_PUBLISH
 }

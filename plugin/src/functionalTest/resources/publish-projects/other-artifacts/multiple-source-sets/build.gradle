@@ -39,6 +39,10 @@ group = 'org.grails.example'
 apply plugin: 'java-library'
 apply plugin: 'groovy'
 
+dependencies {
+    implementation "org.apache.groovy:groovy:$groovyVersion"
+}
+
 sourceSets {
     other {
         groovy {

@@ -21,8 +21,6 @@ package org.apache.grails.gradle.publish
 
 import groovy.namespace.QName
 import groovy.xml.XmlParser
-import io.github.gradlenexus.publishplugin.NexusPublishExtension
-import io.github.gradlenexus.publishplugin.NexusPublishPlugin
 import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.InvalidUserDataException
@@ -102,17 +100,16 @@ class GrailsPublishGradlePluginTest extends Specification {
                 'build',
                 'check',
                 'clean',
-                'closeAndReleaseSonatypeStagingRepository',
-                'closeAndReleaseStagingRepositories',
-                'closeSonatypeStagingRepository',
-                'closeStagingRepositories',
-                'findSonatypeStagingRepository',
-                'initializeSonatypeStagingRepository',
+                'dropPublications',
+                'install',
+                'prepareGrailsStaging',
+                'publicationStatus',
                 'publish',
+                'publishAllPublicationsToGrailsStagingRepository',
                 'publishToMavenLocal',
-                'releaseSonatypeStagingRepository',
-                'releaseStagingRepositories',
-                'retrieveSonatypeStagingProfile',
+                'releasePublications',
+                'stagePublications',
+                'uploadPublications',
         ]
     }
 
@@ -149,49 +146,45 @@ class GrailsPublishGradlePluginTest extends Specification {
                 'check',
                 'classes',
                 'clean',
-                'closeAndReleaseSonatypeStagingRepository',
-                'closeAndReleaseStagingRepositories',
-                'closeSonatypeStagingRepository',
-                'closeStagingRepositories',
                 'compileJava',
                 'compileTestJava',
                 'dependencies',
                 'dependencyInsight',
-                'findSonatypeStagingRepository',
+                'dropPublications',
                 'generateMetadataFileForMavenPublication',
                 'generatePomFileForMavenPublication',
                 'grailsPublishValidation',
                 'help',
                 'init',
-                'initializeSonatypeStagingRepository',
                 'install',
                 'jar',
                 'javaToolchains',
                 'javadoc',
                 'javadocJar',
                 'outgoingVariants',
+                'prepareGrailsStaging',
                 'processResources',
                 'processTestResources',
                 'projects',
                 'properties',
+                'publicationStatus',
                 'publish',
-                'publishAllPublicationsToSonatypeRepository',
+                'publishAllPublicationsToGrailsStagingRepository',
+                'publishMavenPublicationToGrailsStagingRepository',
                 'publishMavenPublicationToMavenLocal',
-                'publishMavenPublicationToSonatypeRepository',
                 'publishToMavenLocal',
-                'publishToSonatype',
-                'releaseSonatypeStagingRepository',
-                'releaseStagingRepositories',
+                'releasePublications',
                 'resolvableConfigurations',
-                'retrieveSonatypeStagingProfile',
                 'signMavenPublication',
                 'sourcesJar',
+                'stagePublications',
                 'tasks',
                 'test',
                 'testClasses',
                 'testSourcesJar',
                 'updateDaemonJvm',
-                'wrapper'
+                'uploadPublications',
+                'wrapper',
         ]
     }
 
@@ -204,7 +197,18 @@ class GrailsPublishGradlePluginTest extends Specification {
         project.plugins.apply('org.apache.grails.gradle.grails-publish')
 
         then:
-        project.tasks.names.toList() == ['publish', 'publishToMavenLocal']
+        project.tasks.names.toList() == [
+                'dropPublications',
+                'install',
+                'prepareGrailsStaging',
+                'publicationStatus',
+                'publish',
+                'publishAllPublicationsToGrailsStagingRepository',
+                'publishToMavenLocal',
+                'releasePublications',
+                'stagePublications',
+                'uploadPublications',
+        ]
     }
 
     def 'evaluate:  plugin registers release task for snapshot version'() {
@@ -244,6 +248,7 @@ class GrailsPublishGradlePluginTest extends Specification {
                 'compileTestJava',
                 'dependencies',
                 'dependencyInsight',
+                'dropPublications',
                 'generateMetadataFileForMavenPublication',
                 'generatePomFileForMavenPublication',
                 'grailsPublishValidation',
@@ -255,23 +260,28 @@ class GrailsPublishGradlePluginTest extends Specification {
                 'javadoc',
                 'javadocJar',
                 'outgoingVariants',
+                'prepareGrailsStaging',
                 'processResources',
                 'processTestResources',
                 'projects',
                 'properties',
+                'publicationStatus',
                 'publish',
-                'publishAllPublicationsToMavenRepository',
+                'publishAllPublicationsToGrailsStagingRepository',
+                'publishMavenPublicationToGrailsStagingRepository',
                 'publishMavenPublicationToMavenLocal',
-                'publishMavenPublicationToMavenRepository',
                 'publishToMavenLocal',
+                'releasePublications',
                 'resolvableConfigurations',
                 'sourcesJar',
+                'stagePublications',
                 'tasks',
                 'test',
                 'testClasses',
                 'testSourcesJar',
                 'updateDaemonJvm',
-                'wrapper'
+                'uploadPublications',
+                'wrapper',
         ]
     }
 
@@ -699,21 +709,20 @@ class GrailsPublishGradlePluginTest extends Specification {
         }
 
         expect: 'the publication sharing the coordinates publishes after the primary one, to each target'
-        mustRunAfter(project, 'publishSharedPublicationToMavenRepository') == ['publishMavenPublicationToMavenRepository'] as Set
+        mustRunAfter(project, 'publishSharedPublicationToGrailsStagingRepository') == ['publishMavenPublicationToGrailsStagingRepository'] as Set
         mustRunAfter(project, 'publishSharedPublicationToMavenLocal') == ['publishMavenPublicationToMavenLocal'] as Set
 
         and: 'the others are not ordered'
-        mustRunAfter(project, 'publishMavenPublicationToMavenRepository').isEmpty()
-        mustRunAfter(project, 'publishSeparatePublicationToMavenRepository').isEmpty()
+        mustRunAfter(project, 'publishMavenPublicationToGrailsStagingRepository').isEmpty()
+        mustRunAfter(project, 'publishSeparatePublicationToGrailsStagingRepository').isEmpty()
     }
 
-    def 'the Nexus staging repository transition tasks are marked as not compatible, also when the root project applied the Nexus plugin'() {
-        given: 'a root project applying and configuring the Nexus plugin itself'
+    def 'a subproject applying the plugin gives the root project the tasks that upload, release and drop'() {
+        given: 'a root project that does not publish and is already evaluated'
         def root = ProjectBuilder.builder().withName('root').build()
-        root.pluginManager.apply(NexusPublishPlugin)
-        root.extensions.getByType(NexusPublishExtension).repositories { it.sonatype() }
+        ((ProjectInternal) root).evaluate()
 
-        and: 'two subprojects releasing through Nexus'
+        when: 'two subprojects apply the plugin'
         ['a', 'b'].each { String name ->
             def subproject = ProjectBuilder.builder().withName(name).withParent(root).build()
             subproject.version = '1.0.0'
@@ -721,11 +730,52 @@ class GrailsPublishGradlePluginTest extends Specification {
             subproject.plugins.apply(GrailsPublishGradlePlugin)
         }
 
-        expect:
-        ['closeSonatypeStagingRepository', 'releaseSonatypeStagingRepository'].every { String taskName ->
-            (root.tasks.getByName(taskName) as TaskInternal).reasonTaskIsIncompatibleWithConfigurationCache.orElse(null) ==
-                    'The staging repository transition tasks of the Nexus publish plugin reference the project'
+        then: 'the root project has the build wide tasks, once, and a publish task that uploads'
+        root.plugins.hasPlugin(GrailsPublishRootPlugin)
+        ['uploadPublications', 'releasePublications', 'dropPublications', 'publicationStatus'].every { root.tasks.names.contains(it) }
+        root.tasks.getByName('publish').taskDependencies.getDependencies(root.tasks.getByName('publish'))*.name == ['uploadPublications']
+
+        and: 'each subproject stages, offers what it staged to the root project, and can also be uploaded on its own'
+        root.subprojects.every { Project subproject ->
+            subproject.tasks.names.contains('stagePublications') &&
+                    subproject.configurations.getByName('grailsPublishStagedElements').canBeConsumed &&
+                    ['uploadPublications', 'releasePublications', 'dropPublications', 'publicationStatus'].every { subproject.tasks.names.contains(it) }
         }
+    }
+
+    def 'signing is disabled by grailsPublishSign set to #description'() {
+        given:
+        def project = ProjectBuilder.builder().withName('test-project').build()
+        project.version = '1.0.0'
+        project.extensions.extraProperties.set('grailsPublishSign', value)
+        project.plugins.apply('java')
+
+        when:
+        project.plugins.apply('org.apache.grails.gradle.grails-publish')
+
+        then:
+        project.extensions.getByType(org.gradle.plugins.signing.SigningExtension).required == required
+
+        where:
+        description         | value   | required
+        'the Boolean false' | false   | false
+        'the String false'  | 'false' | false
+        'the String FALSE'  | 'FALSE' | false
+        'the Boolean true'  | true    | true
+        'the String true'   | 'true'  | true
+    }
+
+    def 'the root plugin cannot be applied to a subproject'() {
+        given:
+        def root = ProjectBuilder.builder().withName('root').build()
+        def subproject = ProjectBuilder.builder().withName('a').withParent(root).build()
+
+        when:
+        subproject.plugins.apply(GrailsPublishRootPlugin)
+
+        then:
+        GradleException e = thrown()
+        e.cause.message.contains('is for the root project of a build')
     }
 
     private static Set<String> mustRunAfter(Project project, String taskName) {

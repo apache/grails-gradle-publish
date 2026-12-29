@@ -49,11 +49,11 @@ abstract class ExampleProjectSpecification extends GradleSpecification {
     List<String> systemPropertyArguments = []
 
     private Path initScript
-    private final List<MockNexus> nexusServers = []
+    private final List<MockRepositoryServer> servers = []
 
     void cleanup() {
-        for (MockNexus nexus : nexusServers) {
-            nexus.close()
+        for (MockRepositoryServer server : servers) {
+            server.close()
         }
         for (File file : toCleanup) {
             FileUtils.deleteQuietly(file)
@@ -65,9 +65,31 @@ abstract class ExampleProjectSpecification extends GradleSpecification {
      */
     protected MockNexus startNexus(String repositoryDescription) {
         MockNexus nexus = new MockNexus(repositoryDescription).start()
-        nexusServers << nexus
+        servers << nexus
         systemPropertyArguments.addAll(nexus.trustArguments)
         nexus
+    }
+
+    /**
+     * Starts a Maven Central Portal endpoint (over TLS) that the builds of this feature trust, stopped after the feature.
+     */
+    protected MockCentral startCentral() {
+        MockCentral central = new MockCentral().start()
+        servers << central
+        systemPropertyArguments.addAll(central.trustArguments)
+        central
+    }
+
+    /** Has the builds of this feature trust the server, and stops it after the feature */
+    protected void registerServer(MockRepositoryServer server) {
+        servers << server
+        systemPropertyArguments.addAll(server.trustArguments)
+    }
+
+    /** Settings that keep the builds from waiting long between the state requests to a mock server */
+    protected GradleRunner withFastPolling(GradleRunner runner) {
+        setGradleProperty('grailsPublishTransitionTimeoutSeconds', '60',
+                setGradleProperty('grailsPublishPollIntervalMillis', '50', setGradleProperty('grailsPublishRetryDelayMillis', '50', runner)))
     }
 
     /**

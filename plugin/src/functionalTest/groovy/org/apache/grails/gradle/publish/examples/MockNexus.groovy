@@ -16,57 +16,27 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-
 package org.apache.grails.gradle.publish.examples
 
-import com.github.tomakehurst.wiremock.WireMockServer
-import com.github.tomakehurst.wiremock.stubbing.Scenario
-import com.github.tomakehurst.wiremock.verification.LoggedRequest
 import groovy.json.JsonOutput
-import org.bouncycastle.asn1.x500.X500Name
-import org.bouncycastle.asn1.x509.BasicConstraints
-import org.bouncycastle.asn1.x509.Extension
-import org.bouncycastle.asn1.x509.GeneralName
-import org.bouncycastle.asn1.x509.GeneralNames
-import org.bouncycastle.cert.X509v3CertificateBuilder
-import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
-import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
-import org.bouncycastle.operator.ContentSigner
-import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import groovy.json.JsonSlurper
+import io.github.cjstehno.ersatz.cfg.Expectations
+import io.github.cjstehno.ersatz.server.ClientRequest
 
-import java.security.KeyPair
-import java.security.KeyPairGenerator
-import java.security.KeyStore
-import java.security.cert.Certificate
-import java.security.cert.X509Certificate
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.CopyOnWriteArrayList
 
-import static com.github.tomakehurst.wiremock.client.WireMock.aResponse
-import static com.github.tomakehurst.wiremock.client.WireMock.absent
-import static com.github.tomakehurst.wiremock.client.WireMock.get
-import static com.github.tomakehurst.wiremock.client.WireMock.post
-import static com.github.tomakehurst.wiremock.client.WireMock.put
-import static com.github.tomakehurst.wiremock.client.WireMock.putRequestedFor
-import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo
-import static com.github.tomakehurst.wiremock.client.WireMock.urlMatching
-import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options
+import static org.hamcrest.Matchers.notNullValue
 
 /**
- * A local Nexus endpoint, backed by WireMock, implementing the parts of the Sonatype staging REST API the
- * {@code io.github.gradle-nexus.publish-plugin} talks to (profiles, start / close / release a staging repository,
- * poll its state) plus the artifact upload endpoints of the staging and snapshot repositories. By default, every
- * request must carry the configured basic auth credentials.
+ * A local Nexus endpoint implementing the parts of the Sonatype Nexus Repository Manager 2 staging REST API the
+ * plugin talks to (profiles, start / close / release / drop a staging repository, read its state) plus the upload
+ * endpoints of the staging repository, a snapshot repository and a plain Maven repository. Every request must
+ * carry the configured basic auth credentials.
  *
- * The staging repository moves through {@code open}, {@code closed} and {@code released} as the build calls the
- * transition endpoints; uploads are kept in the request journal and can be read back with {@link #uploads}.
+ * The staging repository moves through {@code open}, {@code closed}, {@code released} and {@code dropped} as the
+ * build calls the transition endpoints, and refuses transitions its state does not allow, like Nexus does.
  */
-class MockNexus implements AutoCloseable {
-
-    /** Host names the server's certificate is valid for: the tests, and a container reaching the host */
-    static final List<String> HOST_NAMES = ['localhost', 'host.testcontainers.internal']
-    static final String STORE_PASSWORD = 'grails-publish-tests'
-    /** The password of the JDK's cacerts, which the trust store extends */
-    static final String TRUST_STORE_PASSWORD = 'changeit'
+class MockNexus extends MockRepositoryServer {
 
     static final String USERNAME = 'nexus-deployer'
     static final String PASSWORD = 'nexus-deployer-password'
@@ -77,97 +47,125 @@ class MockNexus implements AutoCloseable {
     private static final String API = '/service/local'
     private static final String SNAPSHOTS = '/content/repositories/snapshots'
     private static final String MAVEN = '/repository/maven'
-    private static final String STAGING_SCENARIO = 'staging repository'
-
-    private WireMockServer server
+    private static final String STAGING = "${API}/staging/deployByRepositoryId/${STAGING_REPOSITORY_ID}"
 
     /** The description the build is expected to use for its staging repository (NEXUS_PUBLISH_DESCRIPTION) */
     final String repositoryDescription
 
-    /**
-     * A trust store for the builds that publish here: the JDK's default CA certificates (so Maven Central still
-     * resolves) plus this server's self-signed certificate
-     */
-    final File trustStore
-
-    private final File keyStore
+    /** not created, open, closed, released or dropped */
+    private volatile String state = 'not created'
+    private final List<String> createdDescriptions = new CopyOnWriteArrayList<>()
+    private boolean anonymousMaven
+    /** Set to make closing the staging repository fail its rules with this message */
+    volatile String closeFailure
 
     MockNexus(String repositoryDescription) {
         this.repositoryDescription = repositoryDescription
-        File directory = File.createTempDir('mock-nexus')
-        keyStore = new File(directory, 'nexus-keystore.p12')
-        trustStore = new File(directory, 'nexus-truststore.p12')
     }
 
-    /** Serves over TLS with a certificate generated for this instance, like a real Nexus would (behind https) */
     MockNexus start() {
-        generateCertificate()
-        server = new WireMockServer(options()
-                .dynamicHttpsPort()
-                .httpDisabled(true)
-                .keystoreType('PKCS12')
-                .keystorePath(keyStore.absolutePath)
-                .keystorePassword(STORE_PASSWORD)
-                .keyManagerPassword(STORE_PASSWORD))
-        server.start()
-        stubStagingApi()
-        stubUploads()
+        String authorization = basic(USERNAME, PASSWORD)
+        startServer { Expectations expect ->
+            GET("${API}/staging/profiles") {
+                header 'Authorization', authorization
+                listener { ClientRequest request -> receivedRequests << "GET ${request.path}".toString() }
+                responder { body(JsonOutput.toJson([data: [[id: STAGING_PROFILE_ID, name: STAGING_PROFILE_NAME]]]), 'application/json') }
+            }
+            POST("${API}/staging/profiles/${STAGING_PROFILE_ID}/start") {
+                header 'Authorization', authorization
+                body(notNullValue(), 'application/json')
+                matcher(act('POST', "${API}/staging/profiles/", authorization, { state == 'not created' }) { ClientRequest request ->
+                    receivedRequests << "POST ${request.path}".toString()
+                    createdDescriptions << ((new JsonSlurper().parse(request.body) as Map).data as Map).description as String
+                    state = 'open'
+                })
+                responder { code(201).body(JsonOutput.toJson([data: [stagedRepositoryId: STAGING_REPOSITORY_ID]]), 'application/json') }
+            }
+            transition(expect, authorization, 'close', 'open') { state = closeFailure ? 'open' : 'closed' }
+            transition(expect, authorization, 'promote', 'closed') { state = 'released' }
+            transition(expect, authorization, 'drop', 'open') { state = 'dropped' }
+            transition(expect, authorization, 'drop', 'closed') { state = 'dropped' }
+            // a transition the state does not allow, as Nexus answers it
+            POST(org.hamcrest.Matchers.startsWith("${API}/staging/bulk/")) {
+                header 'Authorization', authorization
+                listener { ClientRequest request -> receivedRequests << "POST ${request.path} (refused: ${state})".toString() }
+                responder {
+                    code(400).body(JsonOutput.toJson([errors: [[id: '*', msg: "Unhandled: Repository: ${STAGING_REPOSITORY_ID} has invalid state"]]]), 'application/json')
+                }
+            }
+            ['open', 'closed', 'released'].each { String repositoryState ->
+                Map repository = [repositoryId: STAGING_REPOSITORY_ID, profileId: STAGING_PROFILE_ID, type: repositoryState, transitioning: false, description: repositoryDescription]
+                GET("${API}/staging/repository/${STAGING_REPOSITORY_ID}") {
+                    header 'Authorization', authorization
+                    matcher(when("the staging repository is ${repositoryState}") { state == repositoryState })
+                    listener { ClientRequest request -> receivedRequests << "GET ${request.path}".toString() }
+                    responder { body(JsonOutput.toJson(repository), 'application/json') }
+                }
+                GET("${API}/staging/profile_repositories/${STAGING_PROFILE_ID}") {
+                    header 'Authorization', authorization
+                    matcher(when("the staging repository is ${repositoryState}") { state == repositoryState })
+                    responder { body(JsonOutput.toJson([data: [repository]]), 'application/json') }
+                }
+            }
+            // before a repository is created, and once it is dropped, there is none
+            GET("${API}/staging/repository/${STAGING_REPOSITORY_ID}") {
+                header 'Authorization', authorization
+                listener { ClientRequest request -> receivedRequests << "GET ${request.path} (404)".toString() }
+                responder { code(404) }
+            }
+            GET("${API}/staging/profile_repositories/${STAGING_PROFILE_ID}") {
+                header 'Authorization', authorization
+                responder { body(JsonOutput.toJson([data: []]), 'application/json') }
+            }
+            GET("${API}/staging/repository/${STAGING_REPOSITORY_ID}/activity") {
+                header 'Authorization', authorization
+                matcher(when('closing failed') { closeFailure != null })
+                responder {
+                    body(JsonOutput.toJson([[name: 'close', events: [[name: 'ruleFailed', severity: 1,
+                                                                     properties: [[name: 'failureMessage', value: 'the staging rules failed']]]]]]), 'application/json')
+                }
+            }
+            // files are only accepted while the staging repository is open
+            PUT(org.hamcrest.Matchers.startsWith(STAGING + '/')) {
+                header 'Authorization', authorization
+                matcher(when('the staging repository is not open') { state != 'open' })
+                listener { ClientRequest request -> receivedRequests << "PUT ${request.path} (refused: ${state})".toString() }
+                responder { code(400).body('the staging repository is not open', 'text/plain') }
+            }
+            mavenRepository(expect, STAGING, authorization)
+            mavenRepository(expect, SNAPSHOTS, authorization)
+            mavenRepository(expect, MAVEN, authorization)
+            // only matches requests without credentials once anonymous publishing is allowed
+            PUT(org.hamcrest.Matchers.startsWith(MAVEN + '/')) {
+                matcher(when('anonymous publishing is allowed') { anonymousMaven })
+                body(notNullValue(), 'application/octet-stream')
+                matcher(act('PUT', MAVEN + '/', null, { true }) { ClientRequest request ->
+                    anonymousUploads[request.path.substring(MAVEN.length() + 1)] = request.body
+                })
+                responder { code(201) }
+            }
+            GET(org.hamcrest.Matchers.startsWith(MAVEN + '/')) {
+                matcher(when('anonymous publishing is allowed') { anonymousMaven })
+                responder { code(404) }
+            }
+        }
         this
     }
 
-    @Override
-    void close() {
-        server?.stop()
-        [keyStore, trustStore].each { it.delete() }
-        keyStore.parentFile.delete()
-    }
+    private final Map<String, byte[]> anonymousUploads = new java.util.concurrent.ConcurrentHashMap<>()
 
-    /** The JVM arguments that make a build trust this server's certificate */
-    List<String> getTrustArguments() {
-        trustArgumentsFor(trustStore.absolutePath)
-    }
-
-    static List<String> trustArgumentsFor(String trustStorePath) {
-        [
-                "-Djavax.net.ssl.trustStore=${trustStorePath}" as String,
-                "-Djavax.net.ssl.trustStorePassword=${TRUST_STORE_PASSWORD}" as String,
-                '-Djavax.net.ssl.trustStoreType=PKCS12',
-        ]
-    }
-
-    /**
-     * Generates a self-signed certificate for the test host names and writes the server key store and the trust
-     * store for the builds, in process (no keytool or other external command).
-     */
-    private void generateCertificate() {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance('RSA')
-        generator.initialize(2048)
-        KeyPair keyPair = generator.generateKeyPair()
-
-        X500Name subject = new X500Name('CN=localhost, O=Grails Publish Functional Tests')
-        Date notBefore = new Date(System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(5))
-        Date notAfter = new Date(System.currentTimeMillis() + TimeUnit.DAYS.toMillis(2))
-        GeneralName[] names = HOST_NAMES.collect { new GeneralName(GeneralName.dNSName, it) } + [new GeneralName(GeneralName.iPAddress, '127.0.0.1')]
-        X509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(subject, BigInteger.valueOf(System.nanoTime()), notBefore, notAfter, subject, keyPair.public)
-                .addExtension(Extension.subjectAlternativeName, false, new GeneralNames(names))
-                .addExtension(Extension.basicConstraints, true, new BasicConstraints(false))
-        ContentSigner signer = new JcaContentSignerBuilder('SHA256withRSA').build(keyPair.private)
-        X509Certificate certificate = new JcaX509CertificateConverter().getCertificate(builder.build(signer))
-
-        KeyStore serverKeys = KeyStore.getInstance('PKCS12')
-        serverKeys.load(null, null)
-        serverKeys.setKeyEntry('nexus', keyPair.private, STORE_PASSWORD.toCharArray(), [certificate] as Certificate[])
-        keyStore.withOutputStream { serverKeys.store(it, STORE_PASSWORD.toCharArray()) }
-
-        // start from the JDK's own CA certificates so that the build can still reach Maven Central
-        KeyStore trusted = KeyStore.getInstance('PKCS12')
-        new File(System.getProperty('java.home'), 'lib/security/cacerts').withInputStream { trusted.load(it, TRUST_STORE_PASSWORD.toCharArray()) }
-        trusted.setCertificateEntry('nexus', certificate)
-        trustStore.withOutputStream { trusted.store(it, TRUST_STORE_PASSWORD.toCharArray()) }
-    }
-
-    private String getBaseUrl() {
-        "https://localhost:${server.httpsPort()}"
+    private void transition(Expectations expect, String authorization, String action, String fromState, Closure change) {
+        expect.POST("${API}/staging/bulk/${action}") {
+            header 'Authorization', authorization
+            body(notNullValue(), 'application/json')
+            matcher(act('POST', "${API}/staging/bulk/${action}", authorization, { state == fromState }) { ClientRequest request ->
+                receivedRequests << "POST ${request.path}".toString()
+                Map data = (new JsonSlurper().parse(request.body) as Map).data as Map
+                assert data.stagedRepositoryIds == [STAGING_REPOSITORY_ID]
+                change.call()
+            })
+            responder { code(201) }
+        }
     }
 
     /** The value for NEXUS_PUBLISH_URL (the staging API root) */
@@ -196,17 +194,14 @@ class MockNexus implements AutoCloseable {
 
     /** The files uploaded to the plain Maven repository, keyed by their path below the repository root */
     Map<String, byte[]> getMavenUploads() {
-        uploads(MAVEN)
+        Map<String, byte[]> all = uploads(MAVEN)
+        all.putAll(anonymousUploads)
+        all
     }
 
     /** Also accepts requests without credentials at the plain Maven repository, leaving Nexus authentication intact */
     void allowAnonymousMavenPublishing() {
-        server.stubFor(put(urlMatching("${MAVEN}/.*"))
-                .withHeader('Authorization', absent())
-                .willReturn(aResponse().withStatus(201)))
-        server.stubFor(get(urlMatching("${MAVEN}/.*"))
-                .withHeader('Authorization', absent())
-                .willReturn(aResponse().withStatus(404)))
+        anonymousMaven = true
     }
 
     /** The environment variables of a NEXUS_PUBLISH build targeting this server */
@@ -221,11 +216,6 @@ class MockNexus implements AutoCloseable {
         ]
     }
 
-    /** The port this server listens on (for exposing it to a container) */
-    int getPort() {
-        server.httpsPort()
-    }
-
     /** The NEXUS_PUBLISH environment for a build that reaches this server through another host name, e.g. from a container */
     Map<String, String> environmentFor(String hostName) {
         environment.collectEntries { String name, String value ->
@@ -235,7 +225,7 @@ class MockNexus implements AutoCloseable {
 
     /** The files uploaded to the staging repository, keyed by their path below the repository root */
     Map<String, byte[]> getStagingUploads() {
-        uploads("${API}/staging/deployByRepositoryId/${STAGING_REPOSITORY_ID}")
+        uploads(STAGING)
     }
 
     /** The files uploaded to the snapshot repository, keyed by their path below the repository root */
@@ -245,86 +235,11 @@ class MockNexus implements AutoCloseable {
 
     /** The descriptions sent when staging repositories were created */
     List<String> getCreatedStagingRepositoryDescriptions() {
-        server.findAll(com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor(
-                urlEqualTo("${API}/staging/profiles/${STAGING_PROFILE_ID}/start")))
-                .collect { LoggedRequest request -> new groovy.json.JsonSlurper().parseText(request.bodyAsString).data.description as String }
+        new ArrayList<String>(createdDescriptions)
     }
 
-    /** The current state of the staging repository as the build left it: open, closed or released */
+    /** The current state of the staging repository as the build left it: not created, open, closed, released or dropped */
     String getStagingRepositoryState() {
-        String state = server.getAllScenarios().scenarios.find { it.name == STAGING_SCENARIO }?.state
-        state == Scenario.STARTED ? 'not created' : state
-    }
-
-    /** Requests that matched no stub (for example because they lacked credentials) */
-    List<String> getUnmatchedRequests() {
-        server.findUnmatchedRequests().requests.collect { "${it.method} ${it.url}" as String }
-    }
-
-    private Map<String, byte[]> uploads(String repositoryRoot) {
-        Map<String, byte[]> files = [:]
-        server.findAll(putRequestedFor(urlMatching("${repositoryRoot}/.*"))).each { LoggedRequest request ->
-            files[request.url.substring(repositoryRoot.length() + 1)] = request.body
-        }
-        files
-    }
-
-    private void stubStagingApi() {
-        server.stubFor(get(urlEqualTo("${API}/staging/profiles"))
-                .withBasicAuth(USERNAME, PASSWORD)
-                .willReturn(json([data: [[id: STAGING_PROFILE_ID, name: STAGING_PROFILE_NAME]]])))
-
-        server.stubFor(post(urlEqualTo("${API}/staging/profiles/${STAGING_PROFILE_ID}/start"))
-                .withBasicAuth(USERNAME, PASSWORD)
-                .inScenario(STAGING_SCENARIO).whenScenarioStateIs(Scenario.STARTED).willSetStateTo('open')
-                .willReturn(json([data: [stagedRepositoryId: STAGING_REPOSITORY_ID]], 201)))
-
-        server.stubFor(post(urlEqualTo("${API}/staging/bulk/close"))
-                .withBasicAuth(USERNAME, PASSWORD)
-                .inScenario(STAGING_SCENARIO).whenScenarioStateIs('open').willSetStateTo('closed')
-                .willReturn(json([:], 201)))
-
-        server.stubFor(post(urlEqualTo("${API}/staging/bulk/promote"))
-                .withBasicAuth(USERNAME, PASSWORD)
-                .inScenario(STAGING_SCENARIO).whenScenarioStateIs('closed').willSetStateTo('released')
-                .willReturn(json([:], 201)))
-
-        for (String state : ['open', 'closed', 'released']) {
-            Map repository = [repositoryId: STAGING_REPOSITORY_ID, type: state, transitioning: false, description: repositoryDescription]
-            server.stubFor(get(urlEqualTo("${API}/staging/repository/${STAGING_REPOSITORY_ID}"))
-                    .withBasicAuth(USERNAME, PASSWORD)
-                    .inScenario(STAGING_SCENARIO).whenScenarioStateIs(state)
-                    .willReturn(json(repository)))
-            server.stubFor(get(urlEqualTo("${API}/staging/profile_repositories/${STAGING_PROFILE_ID}"))
-                    .withBasicAuth(USERNAME, PASSWORD)
-                    .inScenario(STAGING_SCENARIO).whenScenarioStateIs(state)
-                    .willReturn(json([data: [repository]])))
-        }
-        // before a repository has been created there is nothing to find
-        server.stubFor(get(urlEqualTo("${API}/staging/profile_repositories/${STAGING_PROFILE_ID}"))
-                .withBasicAuth(USERNAME, PASSWORD)
-                .inScenario(STAGING_SCENARIO).whenScenarioStateIs(Scenario.STARTED)
-                .willReturn(json([data: []])))
-    }
-
-    private void stubUploads() {
-        for (String repositoryRoot : ["${API}/staging/deployByRepositoryId/${STAGING_REPOSITORY_ID}", SNAPSHOTS, MAVEN]) {
-            server.stubFor(put(urlMatching("${repositoryRoot}/.*"))
-                    .withBasicAuth(USERNAME, PASSWORD)
-                    .willReturn(aResponse().withStatus(201)))
-            // nothing has been published before, so metadata lookups miss...
-            server.stubFor(get(urlMatching("${repositoryRoot}/.*"))
-                    .withBasicAuth(USERNAME, PASSWORD)
-                    .willReturn(aResponse().withStatus(404)))
-            // ...but only once the client has answered the authentication challenge (Gradle sends GET requests
-            // without credentials first and retries with them after a 401, unlike its uploads)
-            server.stubFor(get(urlMatching("${repositoryRoot}/.*"))
-                    .atPriority(10)
-                    .willReturn(aResponse().withStatus(401).withHeader('WWW-Authenticate', 'Basic realm="Sonatype Nexus Repository Manager"')))
-        }
-    }
-
-    private static com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder json(Object body, int status = 200) {
-        aResponse().withStatus(status).withHeader('Content-Type', 'application/json').withBody(JsonOutput.toJson(body))
+        state
     }
 }

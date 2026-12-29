@@ -70,7 +70,7 @@ class ReleaseSigningSpec extends GradleSpecification {
 
         then: 'publications with the same coordinates publish one after the other, to each target'
         !sharedCoordinates || (
-                publishedBefore(result, 'publishMavenPublicationToMavenRepository', 'publishPluginMavenPublicationToMavenRepository') &&
+                publishedBefore(result, 'publishMavenPublicationToGrailsStagingRepository', 'publishPluginMavenPublicationToGrailsStagingRepository') &&
                         publishedBefore(result, 'publishMavenPublicationToMavenLocal', 'publishPluginMavenPublicationToMavenLocal'))
 
         and:

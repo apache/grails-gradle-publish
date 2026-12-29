@@ -48,7 +48,8 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
         BuildResult result = run(runner, 'publish')
 
         then: 'the artifacts are built and published without signing'
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
         result.task(':groovydoc').outcome == TaskOutcome.SUCCESS
         result.task(':javadoc').outcome == TaskOutcome.SKIPPED
         signTasks(result).isEmpty()
@@ -104,7 +105,8 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
         BuildResult result = run(runner, 'publish')
 
         then:
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
         signTasks(result).isEmpty()
 
         and: 'every request carried the credentials and every artifact was uploaded'
@@ -117,26 +119,22 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
         !uploads.any { it.endsWith('.asc') }
     }
 
-    def "credentials from the #repositoryName Gradle properties publish with the configuration cache"() {
+    def "credentials from the mavenUsername and mavenPassword Gradle properties publish with the configuration cache"() {
         given: 'the repository url from the environment, and its credentials as Gradle properties'
         MockNexus repository = startNexus('not used')
         GradleRunner runner = setupExample(ARTIFACT_ID)
-        if (existingRepository) {
-            addExistingMavenRepository(runner)
-        }
         runner = withEnvironment(runner, [
                 MAVEN_PUBLISH_URL: repository.mavenRepositoryUrl,
         ])
-        runner = setGradleProperty("${repositoryName}Username", MockNexus.USERNAME, runner)
-        runner = setGradleProperty("${repositoryName}Password", MockNexus.PASSWORD, runner)
-        String publishTask = ":publishMavenPublicationTo${repositoryName.capitalize()}Repository"
+        runner = setGradleProperty('mavenUsername', MockNexus.USERNAME, runner)
+        runner = setGradleProperty('mavenPassword', MockNexus.PASSWORD, runner)
 
         when:
         BuildResult result = run(runner, 'publish')
 
-        then: 'unlike explicit credentials, Gradle property credentials let the build store an entry'
+        then: 'the build stores a configuration cache entry'
         result.output.contains('Configuration cache entry stored.')
-        result.task(publishTask).outcome == TaskOutcome.SUCCESS
+        result.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
 
         and: 'every request carried the credentials and every artifact was uploaded'
         repository.unmatchedRequests.isEmpty()
@@ -147,45 +145,50 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
 
         then: 'it publishes a second snapshot from the stored entry, still with the credentials'
         reused.output.contains('Configuration cache entry reused.')
-        reused.task(publishTask).outcome == TaskOutcome.SUCCESS
+        reused.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
         repository.unmatchedRequests.isEmpty()
         repository.mavenUploads.keySet().count { it ==~ /org\/grails\/example\/simple-library\/1\.0\.0-SNAPSHOT\/simple-library-1\.0\.0-\d{8}\.\d{6}-\d+\.jar/ } == 2
-
-        where:
-        existingRepository | repositoryName
-        false              | 'maven'
-        true               | 'maven2'
     }
 
-    def "a renamed Maven repository publishes anonymously when only another repository has credential properties"() {
+    def "credentials from the environment are not stored in the configuration cache, and are read again when it is reused"() {
         given:
         MockNexus repository = startNexus('not used')
-        repository.allowAnonymousMavenPublishing()
         GradleRunner runner = setupExample(ARTIFACT_ID)
-        addExistingMavenRepository(runner)
-        runner = withEnvironment(runner, [
-                MAVEN_PUBLISH_URL               : repository.mavenRepositoryUrl,
-                ORG_GRADLE_PROJECT_mavenUsername: 'other-deployer',
-                ORG_GRADLE_PROJECT_mavenPassword: 'other-password',
-        ])
+        runner = withEnvironment(runner, repository.mavenEnvironment)
 
         when:
         BuildResult result = run(runner, 'publish')
 
-        then: 'the maven properties do not require credentials for maven2'
-        result.task(':publishMavenPublicationToMaven2Repository').outcome == TaskOutcome.SUCCESS
+        then:
         result.output.contains('Configuration cache entry stored.')
         repository.unmatchedRequests.isEmpty()
-        PUBLISHED_SUFFIXES.every { suffix -> hasUploadedArtifact(repository.mavenUploads.keySet(), ARTIFACT_ID, SNAPSHOT_VERSION, suffix) }
+
+        when: 'the password changes, and the build runs from the stored entry'
+        runner = withEnvironment(runner, [MAVEN_PUBLISH_PASSWORD: 'a-wrong-password'])
+        BuildResult reused = runAndFail(runner, 'publish')
+
+        then: 'the new value is used: the repository refuses it'
+        reused.output.contains('Configuration cache entry reused.')
+        reused.task(':uploadPublications').outcome == TaskOutcome.FAILED
+        !repository.unmatchedRequests.isEmpty()
+        !reused.output.contains('a-wrong-password')
+        !reused.output.contains(MockNexus.PASSWORD)
+    }
+
+    def "a Maven repository that needs no credentials is published to without any"() {
+        given:
+        MockNexus repository = startNexus('not used')
+        repository.allowAnonymousMavenPublishing()
+        GradleRunner runner = setupExample(ARTIFACT_ID)
+        runner = withEnvironment(runner, [MAVEN_PUBLISH_URL: repository.mavenRepositoryUrl])
 
         when:
-        BuildResult reused = run(runner, 'publish')
+        BuildResult result = run(runner, 'publish')
 
         then:
-        reused.task(':publishMavenPublicationToMaven2Repository').outcome == TaskOutcome.SUCCESS
-        reused.output.contains('Configuration cache entry reused.')
+        result.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
         repository.unmatchedRequests.isEmpty()
-        repository.mavenUploads.keySet().count { it ==~ /org\/grails\/example\/simple-library\/1\.0\.0-SNAPSHOT\/simple-library-1\.0\.0-\d{8}\.\d{6}-\d+\.jar/ } == 2
+        PUBLISHED_SUFFIXES.every { suffix -> hasUploadedArtifact(repository.mavenUploads.keySet(), ARTIFACT_ID, SNAPSHOT_VERSION, suffix) }
     }
 
     def "a snapshot version publishes to the Nexus snapshot repository when snapshotPublishType is NEXUS_PUBLISH"() {
@@ -196,11 +199,10 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
         runner = setGradleProperty('snapshotPublishType', 'NEXUS_PUBLISH', runner)
 
         when:
-        BuildResult result = run(runner, 'publishToSonatype')
+        BuildResult result = run(runner, 'publish')
 
         then: 'no staging repository is used for a snapshot'
-        result.task(':initializeSonatypeStagingRepository').outcome == TaskOutcome.SKIPPED
-        result.task(':publishMavenPublicationToSonatypeRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
         nexus.stagingRepositoryState == 'not created'
         nexus.stagingUploads.isEmpty()
         nexus.unmatchedRequests.isEmpty()
@@ -229,7 +231,7 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
         ])
 
         when:
-        BuildResult result = run(runner, 'publishToSonatype', 'closeAndReleaseSonatypeStagingRepository')
+        BuildResult result = run(runner, 'publish', 'releasePublications')
 
         then: 'the artifacts are signed with the keyring'
         result.output.contains('Signing is enabled due to release configuration.')
@@ -237,9 +239,9 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
         result.task(':signMavenPublication').outcome == TaskOutcome.SUCCESS
 
         and: 'a staging repository is created with the configured description, then closed and released'
-        result.task(':initializeSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':closeSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':releaseSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
+        result.task(':releasePublications').outcome == TaskOutcome.SUCCESS
+        result.output.contains("Created the Nexus staging repository ${MockNexus.STAGING_REPOSITORY_ID}")
         nexus.createdStagingRepositoryDescriptions == [description]
         nexus.stagingRepositoryState == 'released'
         nexus.snapshotUploads.isEmpty()
@@ -278,41 +280,126 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
                 SIGNING_PASSPHRASE: key.passphrase,
         ])
 
-        when: 'the staging repository is created on its own'
-        BuildResult initialize = run(runner, 'initializeSonatypeStagingRepository')
+        when: 'the release is uploaded, which leaves the staging repository closed'
+        BuildResult publish = run(runner, 'publish')
 
         then:
-        initialize.task(':initializeSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
-        nexus.createdStagingRepositoryDescriptions == [description]
-        nexus.stagingRepositoryState == 'open'
-        nexus.stagingUploads.isEmpty()
-
-        when: 'a later build finds the repository by its description and publishes into it'
-        BuildResult publish = run(runner, '-x', 'initializeSonatypeStagingRepository', 'findSonatypeStagingRepository', 'publishToSonatype')
-
-        then:
-        publish.task(':findSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
-        publish.task(':publishMavenPublicationToSonatypeRepository').outcome == TaskOutcome.SUCCESS
+        publish.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
+        publish.task(':releasePublications') == null
         nexus.createdStagingRepositoryDescriptions == [description]
         nexus.stagingUploads.containsKey("org/grails/example/simple-library/${RELEASE_VERSION}/simple-library-${RELEASE_VERSION}.jar.asc" as String)
-        nexus.stagingRepositoryState == 'open'
-
-        when: 'the repository is closed by another build'
-        BuildResult close = run(runner, '-x', 'initializeSonatypeStagingRepository', 'findSonatypeStagingRepository', 'closeSonatypeStagingRepository')
-
-        then: 'the close task, marked as not compatible, runs without storing a configuration cache entry'
-        close.task(':closeSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
-        close.output.contains('Configuration cache entry discarded')
-        !close.output.contains('Configuration cache entry stored.')
         nexus.stagingRepositoryState == 'closed'
 
-        when: 'and released by yet another'
-        BuildResult release = run(runner, '-x', 'initializeSonatypeStagingRepository', 'findSonatypeStagingRepository', 'releaseSonatypeStagingRepository')
+        when: 'a later build asks for its state'
+        BuildResult status = run(runner, 'publicationStatus')
+
+        then: 'it reports the repository the upload recorded, without building or uploading anything'
+        status.output.contains("Nexus staging repository ${MockNexus.STAGING_REPOSITORY_ID}: closed (${description})")
+        status.tasks*.path == [':publicationStatus']
+
+        when: 'and yet another releases it'
+        BuildResult release = run(runner, 'releasePublications')
 
         then:
-        release.task(':releaseSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
+        release.tasks*.path == [':releasePublications']
         nexus.stagingRepositoryState == 'released'
+        nexus.createdStagingRepositoryDescriptions == [description]
         nexus.unmatchedRequests.isEmpty()
+    }
+
+    def "the sha256 and sha512 checksums are left out of a Nexus release when NEXUS_PUBLISH_SHA2_CHECKSUMS is false"() {
+        given:
+        TestSigningKey key = TestSigningKey.generate()
+        File keyring = key.writeSecretKeyRing(createTempRepository('keyring').resolve('secring.gpg').toFile())
+        MockNexus nexus = startNexus("org.grails.example:${ARTIFACT_ID}:${RELEASE_VERSION}")
+        GradleRunner runner = setupExample(ARTIFACT_ID)
+        runner = setGradleProperty('projectVersion', RELEASE_VERSION, runner)
+        runner = withEnvironment(runner, nexus.environment + [
+                SIGNING_KEY                 : key.keyId,
+                SIGNING_KEYRING             : keyring.absolutePath,
+                SIGNING_PASSPHRASE          : key.passphrase,
+                NEXUS_PUBLISH_SHA2_CHECKSUMS: 'false',
+        ])
+
+        when:
+        run(runner, 'publish')
+
+        then: 'every file still has the md5 and sha1 checksums Maven clients verify, and its signature'
+        Set<String> uploads = nexus.stagingUploads.keySet()
+        String prefix = "org/grails/example/simple-library/${RELEASE_VERSION}/simple-library-${RELEASE_VERSION}"
+        PUBLISHED_SUFFIXES.every { suffix -> ['', '.md5', '.sha1', '.asc'].every { sidecar -> uploads.contains("${prefix}${suffix}${sidecar}" as String) } }
+        !uploads.any { it.endsWith('.sha256') || it.endsWith('.sha512') }
+        nexus.stagingRepositoryState == 'closed'
+    }
+
+    def "a release uploaded to Nexus is dropped by a later build, also when it only knows the staging repository id"() {
+        given:
+        TestSigningKey key = TestSigningKey.generate()
+        File keyring = key.writeSecretKeyRing(createTempRepository('keyring').resolve('secring.gpg').toFile())
+        String description = "org.grails.example:${ARTIFACT_ID}:${RELEASE_VERSION}"
+        MockNexus nexus = startNexus(description)
+        GradleRunner runner = setupExample(ARTIFACT_ID)
+        runner = setGradleProperty('projectVersion', RELEASE_VERSION, runner)
+        runner = withEnvironment(runner, nexus.environment + [
+                SIGNING_KEY       : key.keyId,
+                SIGNING_KEYRING   : keyring.absolutePath,
+                SIGNING_PASSPHRASE: key.passphrase,
+        ])
+        run(runner, 'publish')
+        assert nexus.stagingRepositoryState == 'closed'
+
+        when: 'the record of the upload is gone, as in another CI job, and the repository is named instead'
+        assert new File(runner.projectDir, 'build/grails-publish/publish-state.json').delete()
+        BuildResult withoutId = runAndFail(runner, 'dropPublications')
+
+        then:
+        withoutId.output.contains('There is no uploaded release to drop')
+        nexus.stagingRepositoryState == 'closed'
+
+        when:
+        runner = withEnvironment(runner, [GRAILS_PUBLISH_DEPLOYMENT_ID: MockNexus.STAGING_REPOSITORY_ID])
+        BuildResult drop = run(runner, 'dropPublications')
+
+        then:
+        drop.tasks*.path == [':dropPublications']
+        nexus.stagingRepositoryState == 'dropped'
+        nexus.unmatchedRequests.isEmpty()
+
+        when: 'a dropped release cannot be released'
+        BuildResult release = runAndFail(runner, 'releasePublications')
+
+        then:
+        release.output.contains('It may have been released or dropped already')
+        nexus.stagingRepositoryState == 'dropped'
+    }
+
+    def "a release the Nexus staging rules reject fails the build with what Nexus reported"() {
+        given:
+        TestSigningKey key = TestSigningKey.generate()
+        File keyring = key.writeSecretKeyRing(createTempRepository('keyring').resolve('secring.gpg').toFile())
+        MockNexus nexus = startNexus("org.grails.example:${ARTIFACT_ID}:${RELEASE_VERSION}")
+        nexus.closeFailure = 'the staging rules failed'
+        GradleRunner runner = setupExample(ARTIFACT_ID)
+        runner = setGradleProperty('projectVersion', RELEASE_VERSION, runner)
+        runner = withEnvironment(runner, nexus.environment + [
+                SIGNING_KEY       : key.keyId,
+                SIGNING_KEYRING   : keyring.absolutePath,
+                SIGNING_PASSPHRASE: key.passphrase,
+        ])
+
+        when:
+        BuildResult result = runAndFail(runner, 'publish')
+
+        then:
+        result.task(':uploadPublications').outcome == TaskOutcome.FAILED
+        result.output.contains('is `open` instead of `closed`')
+        result.output.contains('the staging rules failed')
+
+        when: 'the rejected repository is dropped'
+        run(runner, 'dropPublications')
+
+        then:
+        nexus.stagingRepositoryState == 'dropped'
     }
 
     def "a release version publishes signed artifacts to a Maven repository when releasePublishType is MAVEN_PUBLISH"() {
@@ -336,8 +423,8 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
 
         then:
         result.task(':signMavenPublication').outcome == TaskOutcome.SUCCESS
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':initializeSonatypeStagingRepository') == null
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
 
         and: 'the signing and publishing tasks of the release were stored in the configuration cache entry'
         result.output.contains('Configuration cache entry stored.')
@@ -366,7 +453,8 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
 
         then:
         result.task(':signMavenPublication').outcome == TaskOutcome.SKIPPED
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
 
         and:
         List<String> files = publishedFileNames(moduleDirectory(repository, ARTIFACT_ID, RELEASE_VERSION))
@@ -386,10 +474,11 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
         BuildResult result = runAndFail(runner, 'publish')
 
         then:
-        result.output.contains('No keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.')
-        result.output.contains('A signing key is required to sign a release. Set GRAILS_PUBLISH_RELEASE=false to bypass signing.')
+        result.output.contains('No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.')
+        result.output.contains('A signing key is required to sign a release.')
         result.task(':signMavenPublication').outcome == TaskOutcome.FAILED
-        result.task(':publishMavenPublicationToMavenRepository') == null
+        result.task(':publishMavenPublicationToGrailsStagingRepository') == null
+        result.task(':uploadPublications') == null
         !Files.exists(repository.resolve(EXAMPLE_GROUP_PATH))
     }
 
@@ -444,7 +533,6 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
         result.output.contains('Environment Variable `GRAILS_PUBLISH_RELEASE` detected - using variable instead of project version.')
         !result.output.contains('Signing is enabled due to release configuration.')
         signTasks(result).isEmpty()
-        result.task(':initializeSonatypeStagingRepository') == null
 
         and:
         List<String> files = publishedFileNames(moduleDirectory(repository, ARTIFACT_ID, RELEASE_VERSION))
@@ -493,43 +581,39 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
         'developers' | 'developers = [' | /developers = \[.*?\]\n/
     }
 
-    def "several builds publish into one staging repository, found by its description"() {
-        given: 'two independent builds releasing the same version under one description, as grails-core, grails-gradle and grails-forge do'
+    def "several builds publish into one staging repository, by staging into a shared directory"() {
+        given: 'two independent builds releasing the same version together, as grails-core, grails-gradle and grails-forge do'
         TestSigningKey key = TestSigningKey.generate()
         File keyring = key.writeSecretKeyRing(createTempRepository('keyring').resolve('secring.gpg').toFile())
         String description = "grails-examples:${RELEASE_VERSION}"
         MockNexus nexus = startNexus(description)
+        Path sharedStaging = createTempRepository('shared-staging')
         Map<String, String> environment = nexus.environment + [
-                SIGNING_KEY       : key.keyId,
-                SIGNING_KEYRING   : keyring.absolutePath,
-                SIGNING_PASSPHRASE: key.passphrase,
+                SIGNING_KEY                     : key.keyId,
+                SIGNING_KEYRING                 : keyring.absolutePath,
+                SIGNING_PASSPHRASE              : key.passphrase,
+                GRAILS_PUBLISH_STAGING_DIRECTORY: sharedStaging.toString(),
         ]
         GradleRunner simpleLibrary = withEnvironment(setGradleProperty('projectVersion', RELEASE_VERSION, setupExample('simple-library')), environment)
         Path javaLibraryDir = simpleLibrary.projectDir.toPath().parent.resolve('java-library')
         org.apache.commons.io.FileUtils.copyDirectory(EXAMPLES_DIR.resolve('java-library').toFile(), javaLibraryDir.toFile(), { File file -> !(file.directory && file.name in ['build', '.gradle']) } as FileFilter)
 
-        when: 'the first build creates the staging repository and publishes into it'
-        BuildResult first = run(simpleLibrary, 'publishToSonatype')
+        when: 'the first build only stages'
+        BuildResult first = run(simpleLibrary, 'stagePublications')
 
-        then:
-        first.task(':initializeSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
-        first.task(':publishMavenPublicationToSonatypeRepository').outcome == TaskOutcome.SUCCESS
-        nexus.createdStagingRepositoryDescriptions == [description]
+        then: 'nothing is sent anywhere yet'
+        first.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        first.task(':uploadPublications') == null
+        nexus.stagingRepositoryState == 'not created'
+        Files.exists(sharedStaging.resolve("org/grails/example/simple-library/${RELEASE_VERSION}/simple-library-${RELEASE_VERSION}.jar"))
 
-        when: 'the second build finds that repository by its description and publishes into it too'
+        when: 'the second build stages into the same directory, and uploads everything in it'
         GradleRunner javaLibrary = withEnvironment(setGradleProperty('projectVersion', RELEASE_VERSION, setupProject(javaLibraryDir)), environment)
-        BuildResult second = run(javaLibrary, '-x', 'initializeSonatypeStagingRepository', 'findSonatypeStagingRepository', 'publishToSonatype')
+        BuildResult second = run(javaLibrary, 'publish')
 
-        then:
-        second.task(':findSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
-        second.task(':publishMavenPublicationToSonatypeRepository').outcome == TaskOutcome.SUCCESS
+        then: 'one staging repository is created, and closed'
+        second.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
         nexus.createdStagingRepositoryDescriptions == [description]
-
-        when: 'the first build closes it'
-        BuildResult closed = run(simpleLibrary, '-x', 'initializeSonatypeStagingRepository', 'findSonatypeStagingRepository', 'closeSonatypeStagingRepository')
-
-        then:
-        closed.task(':closeSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
         nexus.stagingRepositoryState == 'closed'
 
         and: 'both modules are in the one staging repository, signed'
@@ -561,14 +645,6 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
         List<String> files = publishedFileNames(moduleDirectory(mavenLocal, ARTIFACT_ID, RELEASE_VERSION))
         PUBLISHED_SUFFIXES.every { suffix -> files.contains("simple-library-${RELEASE_VERSION}${suffix}" as String) }
         !files.any { it.endsWith('.asc') }
-    }
-
-    private static void addExistingMavenRepository(GradleRunner runner) {
-        new File(runner.projectDir, 'build.gradle') << '''
-            publishing.repositories.maven {
-                url = layout.buildDirectory.dir('existing-repository')
-            }
-        '''.stripIndent()
     }
 
     private static List<String> signTasks(BuildResult result) {

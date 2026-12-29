@@ -107,12 +107,11 @@ class ContainerizedReleaseSpec extends ExampleProjectSpecification {
                 .workDir('/project')
                 .envVars(environment)
                 // the container has its own Gradle user home, so the configuration cache is requested here, as it is for
-                // the builds run by the test kit (see GradleSpecification). This build cannot store an entry, though: the
-                // Nexus plugin publishes with explicit credentials and its close task is marked as not compatible
+                // the builds run by the test kit (see GradleSpecification)
                 .command((['gradle', '--no-daemon', '--stacktrace', '--configuration-cache',
                            '--init-script', '/init/local-plugin.init.gradle']
                         + MockNexus.trustArgumentsFor('/keys/nexus-truststore.p12')
-                        + ['publishToSonatype', 'closeSonatypeStagingRepository']) as String[])
+                        + ['publish']) as String[])
                 .build())
         println build.stdout
         System.err.println build.stderr
@@ -120,11 +119,9 @@ class ContainerizedReleaseSpec extends ExampleProjectSpecification {
         then: 'the container signed with its gpg command and staged the release'
         build.exitCode == 0
 
-        and: 'Gradle ran the release without storing a configuration cache entry, instead of failing it'
-        build.stdout.contains('Configuration cache disabled because incompatible task was found.')
-        !build.stdout.contains('Configuration cache entry stored.')
+        and:
         build.stdout.contains('Signing is enabled due to release configuration.')
-        build.stdout.contains('No keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.')
+        build.stdout.contains('No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.')
         build.stdout.contains('BUILD SUCCESSFUL')
         nexus.createdStagingRepositoryDescriptions == [description]
         nexus.stagingRepositoryState == 'closed'

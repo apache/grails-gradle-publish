@@ -1,0 +1,31 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+
+// A build with Gradle's Isolated Projects enabled (see gradle.properties), where no project may reach into another.
+//
+// Each subproject that is published applies and configures the Grails Publish plugin in its own build script, and
+// the root project applies the root plugin, which provides the build wide tasks: uploadPublications,
+// releasePublications, dropPublications and publicationStatus. Without Isolated Projects the root plugin is applied
+// automatically by the first subproject applying the Grails Publish plugin; with it, the root project applies it.
+//
+// The root plugin finds what to upload through dependency resolution: the `internal` subproject, which does not
+// apply the Grails Publish plugin, is simply not published.
+plugins {
+    id 'org.apache.grails.gradle.grails-publish-root'
+}

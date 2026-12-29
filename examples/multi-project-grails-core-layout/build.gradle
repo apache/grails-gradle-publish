@@ -27,9 +27,6 @@ plugins {
     id 'org.apache.grails.gradle.grails-publish' apply false
 }
 
-// The Nexus publish plugin (used for releases) decides between staging and snapshot publishing from the
-// version of the root project, so the version has to be set here as well as in the subprojects
-// (https://github.com/gradle-nexus/publish-plugin/issues/310)
 version = projectVersion
 group = 'org.grails.example'
 
@@ -42,7 +39,8 @@ def publishedProjects = [
 
 subprojects {
     if (name in publishedProjects) {
-        // Applied here, from the root project, so the Nexus publish plugin can still be applied to the root
+        // Applied here, from the root project, the way the grails-core build does; a subproject can just as well
+        // apply the plugin in its own build script (see the multi-project-per-subproject example)
         apply plugin: 'org.apache.grails.gradle.grails-publish'
     }
 }

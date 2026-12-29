@@ -23,12 +23,10 @@ import groovy.json.JsonSlurper
 import groovy.namespace.QName
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
-import io.github.gradlenexus.publishplugin.AbstractTransitionNexusStagingRepositoryTask
-import io.github.gradlenexus.publishplugin.InitializeNexusStagingRepository
-import io.github.gradlenexus.publishplugin.NexusPublishExtension
-import io.github.gradlenexus.publishplugin.NexusPublishPlugin
-import io.github.gradlenexus.publishplugin.NexusRepository
-import io.github.gradlenexus.publishplugin.NexusRepositoryContainer
+import org.apache.grails.gradle.publish.internal.PluginMarkerPomAction
+import org.apache.grails.gradle.publish.tasks.AbstractRemotePublishTask
+import org.apache.grails.gradle.publish.tasks.PrepareStagingDirectory
+import org.apache.grails.gradle.publish.tasks.UploadPublications
 import org.gradle.api.Action
 import org.gradle.api.GradleException
 import org.gradle.api.InvalidUserCodeException
@@ -58,7 +56,10 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.CopySpec
 import org.gradle.api.file.RegularFile
 import org.gradle.api.internal.component.SoftwareComponentInternal
+import org.gradle.api.artifacts.ConfigurablePublishArtifact
+import org.gradle.api.file.Directory
 import org.gradle.api.file.DuplicatesStrategy
+import org.gradle.api.file.FileCollection
 import org.gradle.api.file.FileTreeElement
 import org.gradle.api.plugins.ExtensionContainer
 import org.gradle.api.plugins.ExtraPropertiesExtension
@@ -70,6 +71,8 @@ import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.provider.SetProperty
+import org.gradle.api.services.BuildService
+import org.gradle.api.services.BuildServiceParameters
 import org.gradle.api.specs.Spec
 import org.gradle.api.publish.PublicationContainer
 import org.gradle.api.publish.PublishingExtension
@@ -83,6 +86,7 @@ import org.gradle.api.publish.maven.MavenPomLicenseSpec
 import org.gradle.api.publish.maven.MavenPomScm
 import org.gradle.api.publish.maven.MavenPublication
 import org.gradle.api.publish.maven.plugins.MavenPublishPlugin
+import org.gradle.api.publish.plugins.PublishingPlugin
 import org.gradle.api.publish.maven.tasks.AbstractPublishToMaven
 import org.gradle.api.publish.maven.tasks.GenerateMavenPom
 import org.gradle.api.publish.maven.tasks.PublishToMavenLocal
@@ -103,11 +107,13 @@ import org.gradle.plugin.devel.GradlePluginDevelopmentExtension
 import org.gradle.plugins.signing.Sign
 import org.gradle.plugins.signing.SigningExtension
 import org.gradle.plugins.signing.SigningPlugin
+import org.gradle.plugins.signing.signatory.pgp.PgpSignatoryProvider
 
 import javax.inject.Inject
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 import static org.gradle.api.plugins.BasePlugin.BUILD_GROUP
@@ -120,7 +126,19 @@ class GrailsPublishGradlePlugin implements Plugin<Project> {
 
     private static final Logger LOG = Logging.getLogger(GrailsPublishGradlePlugin)
 
-    public static String NEXUS_PUBLISH_PLUGIN_ID = 'io.github.gradle-nexus.publish-plugin'
+    public static String PLUGIN_ID = 'org.apache.grails.gradle.grails-publish'
+    /** The repository, a directory of the build, every publication is staged in before it is uploaded */
+    public static String STAGING_REPOSITORY_NAME = 'GrailsStaging'
+    /** Stages every publication of the project; the root project's uploadPublications task uploads them */
+    public static String STAGE_TASK = 'stagePublications'
+    /** Empties the project's staging directory, so it only ever holds what the current build staged */
+    public static String PREPARE_STAGING_TASK = 'prepareGrailsStaging'
+    /** An ASCII armored private key to sign releases with, in process */
+    public static String SIGNING_SECRET_KEY_VARIABLE = 'SIGNING_SECRET_KEY'
+    public static String SIGNING_SECRET_KEY_PROPERTY = 'signing.secretKey'
+    /** Set to false to publish a release without signing it */
+    public static String SIGN_VARIABLE = 'GRAILS_PUBLISH_SIGN'
+    public static String SIGN_PROPERTY = 'grailsPublishSign'
     public static String MAVEN_PUBLISH_PLUGIN_ID = 'maven-publish'
     public static String SIGNING_PLUGIN_ID = 'signing'
     public static String ENVIRONMENT_VARIABLE_BASED_RELEASE = 'GRAILS_PUBLISH_RELEASE'
@@ -130,14 +148,8 @@ class GrailsPublishGradlePlugin implements Plugin<Project> {
     public static List<String> GRAILS_PLUGIN_IDS = ['org.apache.grails.gradle.grails-plugin', 'org.grails.grails-plugin'].asImmutable()
     public static String PLUGIN_DESCRIPTOR_PATH = 'META-INF/grails-plugin.xml'
     public static String MAIN_GROOVY_COMPILE_TASK = 'compileGroovy'
-    /** The default name of the repository `MAVEN_PUBLISH` publishes to; Gradle makes it unique when adding it */
-    public static String MAVEN_REPOSITORY_NAME = 'maven'
-
-    /** Set on the build once the Nexus staging repository transition tasks are marked, see apply */
-    private static final String NEXUS_TRANSITION_TASKS_MARKED = 'grailsPublishNexusTransitionTasksMarked'
-
-    /** Set on the build to the messages {@link #lifecycleOncePerBuild} has logged */
-    private static final String LIFECYCLE_MESSAGES_LOGGED = 'grailsPublishLifecycleMessagesLogged'
+    /** The build service holding the messages {@link #lifecycleOncePerBuild} has logged */
+    private static final String MESSAGE_LOG_SERVICE = 'grailsPublishMessageLog'
 
     /**
      * Artifact types of the class and resource directory variants Gradle creates for a source set. The java
@@ -191,23 +203,35 @@ grailsPublish {
     developers = [johndoe: 'John Doe']
 }
 
-By default snapshotPublishType is set to MAVEN_PUBLISH and releasePublishType is set to NEXUS_PUBLISH.  These can be overridden by setting the associated property.
+By default snapshotPublishType is set to MAVEN_PUBLISH and releasePublishType is set to NEXUS_PUBLISH.  These can be overridden by setting the associated property to MAVEN_PUBLISH, NEXUS_PUBLISH, NEXUS3_PUBLISH or CENTRAL_PUBLISH.
 
-The credentials and connection url must be specified as a project property or an environment variable:
+The credentials and connection url must be specified as a property or an environment variable:
 
-`MAVEN_PUBLISH` Environment Variables are:
+`MAVEN_PUBLISH` (a plain Maven repository, such as Artifactory) Environment Variables are:
     MAVEN_PUBLISH_USERNAME
     MAVEN_PUBLISH_PASSWORD
     MAVEN_PUBLISH_URL
 
-`NEXUS_PUBLISH` Environment Variables are:
+`NEXUS_PUBLISH` (Sonatype Nexus Repository Manager 2 with staging) Environment Variables are:
     NEXUS_PUBLISH_USERNAME
     NEXUS_PUBLISH_PASSWORD
     NEXUS_PUBLISH_URL
     NEXUS_PUBLISH_SNAPSHOT_URL
     NEXUS_PUBLISH_STAGING_PROFILE_ID
 
-When using `NEXUS_PUBLISH`, either the property `signing.secretKeyRingFile` must be set to the path of the GPG keyring file or local gpg must be configured to sign artifacts.
+`NEXUS3_PUBLISH` (Sonatype Nexus Repository 3 with staging) Environment Variables are:
+    NEXUS3_PUBLISH_USERNAME
+    NEXUS3_PUBLISH_PASSWORD
+    NEXUS3_PUBLISH_URL
+    NEXUS3_PUBLISH_STAGING_REPOSITORY
+    NEXUS3_PUBLISH_RELEASE_REPOSITORY
+    NEXUS3_PUBLISH_SNAPSHOT_REPOSITORY
+
+`CENTRAL_PUBLISH` (the Maven Central Publisher Portal) Environment Variables are:
+    CENTRAL_PUBLISH_USERNAME
+    CENTRAL_PUBLISH_PASSWORD
+
+Releases are signed. Set SIGNING_SECRET_KEY to an ASCII armored private key, or SIGNING_KEYRING to the path of a keyring file with SIGNING_KEY as the key id, and SIGNING_PASSPHRASE if the key has one. Without either, the local gpg command signs with the key SIGNING_KEY.
 
 Note: properties are read as Gradle properties (the root project's gradle.properties, the Gradle user home, -P or ORG_GRADLE_PROJECT_ environment variables), from the project applying this plugin (its build script, before the plugin is applied), or from a parent project's build script; the last is reported and not available with Isolated Projects.
 """
@@ -265,15 +289,18 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
      * if it still has none, or if its version is a release where `projectVersion` is a snapshot, or the other way round.
      */
     private static void checkAssumedVersion(Project project, String assumedVersion) {
-        project.afterEvaluate {
-            final boolean assumedSnapshot = assumedVersion.endsWith('SNAPSHOT')
-            if (project.version == Project.DEFAULT_VERSION) {
-                LOG.warn('Project {} does not have a version defined. Using the gradle property `projectVersion` to assume version is {}.', project.name, assumedVersion)
-            } else if (project.version.toString().endsWith('SNAPSHOT') != assumedSnapshot) {
-                LOG.warn('Project {} has the version {}, but is published as a {}: it had no version when the Grails Publish plugin was applied, so the plugin used the gradle property `projectVersion`, {}.',
-                        project.name, project.version, assumedSnapshot ? 'snapshot' : 'release', assumedVersion)
-            }
+        final boolean assumedSnapshot = assumedVersion.endsWith('SNAPSHOT')
+        if (project.version == Project.DEFAULT_VERSION) {
+            LOG.warn('Project {} does not have a version defined. Using the gradle property `projectVersion` to assume version is {}.', project.name, assumedVersion)
+        } else if (project.version.toString().endsWith('SNAPSHOT') != assumedSnapshot) {
+            LOG.warn('Project {} has the version {}, but is published as a {}: it had no version when the Grails Publish plugin was applied, so the plugin used the gradle property `projectVersion`, {}.',
+                    project.name, project.version, assumedSnapshot ? 'snapshot' : 'release', assumedVersion)
         }
+    }
+
+    /** An environment variable, read through Gradle so that it is tracked as an input of the build's configuration */
+    private static String environmentVariable(Project project, String name) {
+        project.providers.environmentVariable(name).orNull
     }
 
     @Override
@@ -293,9 +320,12 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         PublishType releasePublishType = releasePublishTypeProperty != null ? PublishType.valueOf(releasePublishTypeProperty as String) : PublishType.NEXUS_PUBLISH
 
         boolean isSnapshot, isRelease
-        if (System.getenv(ENVIRONMENT_VARIABLE_BASED_RELEASE) != null) {
+        // the version the release state was assumed from, if the project had none yet
+        String assumedVersion = null
+        final String releaseVariable = environmentVariable(project, ENVIRONMENT_VARIABLE_BASED_RELEASE)
+        if (releaseVariable != null) {
             // Detect release state based on environment variables instead of versions
-            isRelease = Boolean.parseBoolean(System.getenv(ENVIRONMENT_VARIABLE_BASED_RELEASE))
+            isRelease = Boolean.parseBoolean(releaseVariable)
             isSnapshot = !isRelease
 
             lifecycleOncePerBuild(project, "Environment Variable `${ENVIRONMENT_VARIABLE_BASED_RELEASE}` detected - using variable instead of project version.")
@@ -310,7 +340,7 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             isRelease = !isSnapshot
 
             if (project.version == Project.DEFAULT_VERSION) {
-                checkAssumedVersion(project, detectedVersion)
+                assumedVersion = detectedVersion
             }
         }
 
@@ -321,11 +351,13 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             LOG.info('Project {} will be a release.', project.name)
         }
 
-        boolean useMavenPublish = (isSnapshot && snapshotPublishType == PublishType.MAVEN_PUBLISH) || (isRelease && releasePublishType == PublishType.MAVEN_PUBLISH)
+        PublishType publishType = isRelease ? releasePublishType : snapshotPublishType
+        LOG.info('Project {} publishes with {}', project.name, publishType)
+        boolean useMavenPublish = publishType == PublishType.MAVEN_PUBLISH
         if (useMavenPublish) {
             LOG.info('Maven Publish is enabled for project {}', project.name)
         }
-        boolean useNexusPublish = (isSnapshot && snapshotPublishType == PublishType.NEXUS_PUBLISH) || (isRelease && releasePublishType == PublishType.NEXUS_PUBLISH)
+        boolean useNexusPublish = publishType == PublishType.NEXUS_PUBLISH
         if (useNexusPublish) {
             LOG.info('Nexus Publish is enabled for project {}', project.name)
         }
@@ -335,24 +367,34 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         projectPluginManager.apply(MavenPublishPlugin)
         orderPublishTasksSharingCoordinates(project)
 
-        boolean localSigning = false
-        String signingKeyId = findProjectProperty(project, 'signing.keyId') ?: System.getenv('SIGNING_KEY')
-        if (isRelease) {
+        // How a release is signed. Signing in process is preferred: it needs no gpg installation and starts no
+        // process per file. The gpg command remains for keys that cannot be exported, such as those on a hardware token.
+        // not the Elvis operator: a property set to the Boolean false must not fall through to the environment variable
+        final Object signPropertyValue = findProjectProperty(project, SIGN_PROPERTY)
+        final Object signProperty = signPropertyValue != null ? signPropertyValue : environmentVariable(project, SIGN_VARIABLE)
+        final boolean signingDisabled = signProperty != null && signProperty.toString().trim().equalsIgnoreCase('false')
+        final String signingKeyId = findProjectProperty(project, 'signing.keyId') ?: environmentVariable(project, 'SIGNING_KEY')
+        final String signingSecretKey = findProjectProperty(project, SIGNING_SECRET_KEY_PROPERTY) ?: environmentVariable(project, SIGNING_SECRET_KEY_VARIABLE)
+        final String signingPassphrase = findProjectProperty(project, 'signing.password') ?: environmentVariable(project, 'SIGNING_PASSPHRASE')
+        final String secringFile = findProjectProperty(project, 'signing.secretKeyRingFile') ?: environmentVariable(project, 'SIGNING_KEYRING')
+        final boolean inMemorySigning = signingSecretKey
+        final boolean localSigning = !inMemorySigning && !secringFile
+        if (isRelease && signingDisabled) {
+            lifecycleOncePerBuild(project, "Signing is disabled (${SIGN_VARIABLE}=false): the release is published unsigned.")
+        } else if (isRelease) {
             lifecycleOncePerBuild(project, 'Signing is enabled due to release configuration.')
-            extraPropertiesExtension.set('signing.keyId', signingKeyId)
-            String secringFile = findProjectProperty(project, 'signing.secretKeyRingFile') ?: System.getenv('SIGNING_KEYRING')
-            if (!secringFile) {
-                lifecycleOncePerBuild(project, 'No keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.')
-                localSigning = true
+            if (inMemorySigning) {
+                lifecycleOncePerBuild(project, "A signing key (${SIGNING_SECRET_KEY_VARIABLE}) has been specified. Using java to sign.")
+            } else if (localSigning) {
+                extraPropertiesExtension.set('signing.keyId', signingKeyId)
+                lifecycleOncePerBuild(project, 'No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.')
                 extraPropertiesExtension.set('signing.gnupg.keyName', signingKeyId)
             } else {
+                extraPropertiesExtension.set('signing.keyId', signingKeyId)
                 lifecycleOncePerBuild(project, 'Keyring file has been specified. Using java to sign.')
                 extraPropertiesExtension.set('signing.secretKeyRingFile', secringFile)
-
-                String signingPassphrase = findProjectProperty(project, 'signing.password') ?: System.getenv('SIGNING_PASSPHRASE')
-                if (signingPassphrase) {
-                    extraPropertiesExtension.set('signing.password', signingPassphrase)
-                }
+                // Gradle requires the password property to exist; a key without a passphrase has an empty one
+                extraPropertiesExtension.set('signing.password', signingPassphrase ?: '')
             }
         }
 
@@ -364,126 +406,157 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             }
 
             project.tasks.withType(Sign).configureEach { Sign task ->
-                task.onlyIf { isRelease }
+                task.onlyIf { isRelease && !signingDisabled }
             }
         }
 
+        if (isRelease) {
+            project.extensions.configure(SigningExtension) { SigningExtension signing ->
+                signing.required = !signingDisabled
+                // A build that chose how to sign before applying this plugin (signing { useGpgCmd() } and the like) is
+                // left alone, and one that chooses afterwards replaces what is set up here.
+                boolean buildConfigured = signing.signatories.getClass() != PgpSignatoryProvider
+                if (buildConfigured || signingDisabled) {
+                    LOG.info('The signing configuration of {} is left as the build set it up', project)
+                } else if (inMemorySigning) {
+                    signing.useInMemoryPgpKeys(signingKeyId ?: null, signingSecretKey, signingPassphrase ?: '')
+                } else if (localSigning) {
+                    signing.useGpgCmd()
+                }
+                // a live collection: every publication is signed, whenever it is added
+                signing.sign(project.extensions.getByType(PublishingExtension).publications)
+            }
 
-        if (useNexusPublish) {
-            // only read by builds publishing through Nexus
-            final String nexusPublishUrl = findProjectProperty(project, 'nexusPublishUrl') ?: System.getenv('NEXUS_PUBLISH_URL') ?: ''
-            final String nexusPublishSnapshotUrl = findProjectProperty(project, 'nexusPublishSnapshotUrl') ?: System.getenv('NEXUS_PUBLISH_SNAPSHOT_URL') ?: ''
-            final String nexusPublishUsername = findProjectProperty(project, 'nexusPublishUsername') ?: System.getenv('NEXUS_PUBLISH_USERNAME') ?: ''
-            final String nexusPublishPassword = findProjectProperty(project, 'nexusPublishPassword') ?: System.getenv('NEXUS_PUBLISH_PASSWORD') ?: ''
-            final String nexusPublishStagingProfileId = findProjectProperty(project, 'nexusPublishStagingProfileId') ?: System.getenv('NEXUS_PUBLISH_STAGING_PROFILE_ID') ?: ''
-            final String nexusPublishDescription = findProjectProperty(project, 'nexusPublishDescription') ?: System.getenv('NEXUS_PUBLISH_DESCRIPTION') ?: ''
+            project.tasks.withType(Sign).configureEach { Sign task ->
+                task.doFirst {
+                    if (!signingKeyId && !inMemorySigning && !signingDisabled) {
+                        throw new InvalidUserDataException('A signing key is required to sign a release. Set SIGNING_KEY to the id of the key ' +
+                                '(with SIGNING_KEYRING, or for the local gpg command), or SIGNING_SECRET_KEY to an armored private key. ' +
+                                'Set GRAILS_PUBLISH_SIGN=false to publish the release unsigned, or GRAILS_PUBLISH_RELEASE=false to publish a snapshot.')
+                    }
+                }
+            }
+            // When publications share an artifact, their sign tasks write the same signature file, and Gradle rejects a
+            // publish task reading another publication's signature without an ordering, see
+            // https://github.com/gradle/gradle/issues/26091. The plugin's own publications no longer share artifacts,
+            // but a build can still add one to several publications. This only orders the tasks and adds no work.
+            project.tasks.withType(AbstractPublishToMaven).configureEach { AbstractPublishToMaven task ->
+                task.mustRunAfter(project.tasks.withType(Sign))
+            }
+        }
 
-            // The nexus plugin is special since it must always be applied to the root project.
-            // Handle when multiple subprojects exist and grailsPublish is defined in each one instead of at the root.
-            final PluginManager rootProjectPluginManager = project.rootProject.pluginManager
-            boolean hasNexusPublishApplied = rootProjectPluginManager.hasPlugin(NEXUS_PUBLISH_PLUGIN_ID)
-            if (hasNexusPublishApplied) {
-                LOG.debug('Nexus Publish Plugin already applied to root project')
+        // Whatever the order the plugins are applied in, a Java project gets its sources and javadoc jars
+        projectPluginManager.withPlugin('java') {
+            configureJavaProject(project)
+        }
+        addInstallTaskAliases(project)
+
+        // The markers the java-gradle-plugin publishes for each plugin get the description of the project too
+        final Provider<Map<String, Object>> markerMetadata = project.provider { pluginMarkerMetadata(extension) }
+        project.extensions.configure(PublishingExtension) { PublishingExtension publishing ->
+            publishing.publications.withType(MavenPublication).configureEach { MavenPublication publication ->
+                if (publication.name.endsWith('PluginMarkerMaven')) {
+                    publication.pom.withXml(new PluginMarkerPomAction(markerMetadata))
+                }
+            }
+        }
+
+        // Publications are staged in a directory of the build, and uploaded from there by the root project
+        final File sharedStagingDirectory = GrailsPublishRootPlugin.sharedStagingDirectory(project)
+        final Provider<Directory> stagingDirectory = sharedStagingDirectory != null ?
+                project.layout.dir(project.provider { sharedStagingDirectory }) :
+                project.layout.buildDirectory.dir('grails-publish/staging')
+        project.extensions.configure(PublishingExtension) { PublishingExtension publishing ->
+            // every publication is staged here; the uploadPublications tasks ship it
+            publishing.repositories.maven { MavenArtifactRepository repository ->
+                repository.name = STAGING_REPOSITORY_NAME
+                repository.setUrl((Object) stagingDirectory)
+            }
+        }
+        final String stageAllTaskName = "publishAllPublicationsTo${STAGING_REPOSITORY_NAME}Repository"
+        final TaskProvider<Task> stage = project.tasks.register(STAGE_TASK) { Task task ->
+            task.group = GrailsPublishRootPlugin.TASK_GROUP
+            task.description = 'Stages the publications of this project in the build, ready to be uploaded by the uploadPublications task of the root project.'
+            task.dependsOn(stageAllTaskName)
+        }
+        if (sharedStagingDirectory == null) {
+            // the directory only ever holds what the current build staged; a shared directory is managed by its owner
+            TaskProvider<PrepareStagingDirectory> prepareStaging = project.tasks.register(PREPARE_STAGING_TASK, PrepareStagingDirectory) { PrepareStagingDirectory task ->
+                task.description = 'Empties the staging directory of this project.'
+                task.stagingDirectory.set(stagingDirectory)
+            }
+            final String stagingTaskSuffix = "To${STAGING_REPOSITORY_NAME}Repository"
+            project.tasks.withType(PublishToMavenRepository).configureEach { PublishToMavenRepository task ->
+                if (task.name.endsWith(stagingTaskSuffix)) {
+                    task.dependsOn(prepareStaging)
+                }
+            }
+        }
+        if (project.parent == null) {
+            // the root project uploads what it staged itself directly
+            projectPluginManager.apply(GrailsPublishRootPlugin)
+            project.tasks.named(GrailsPublishRootPlugin.UPLOAD_TASK, UploadPublications).configure { UploadPublications task ->
+                task.stagedDirectories.from(project.files(stagingDirectory).builtBy(stage))
+            }
+        } else {
+            // other projects offer what they staged to the root project, which resolves it without reaching into them
+            project.configurations.create(GrailsPublishRootPlugin.STAGED_ELEMENTS_CONFIGURATION) { Configuration configuration ->
+                configuration.description = 'The staged publications of this project'
+                configuration.canBeConsumed = true
+                configuration.canBeResolved = false
+                GrailsPublishRootPlugin.stagedAttributes(project, configuration.attributes)
+                configuration.outgoing.artifact(stagingDirectory) { ConfigurablePublishArtifact artifact ->
+                    artifact.builtBy(stage)
+                    artifact.type = ArtifactTypeDefinition.DIRECTORY_TYPE
+                }
+            }
+            final boolean isolated = buildFeatures.isolatedProjects.active.get()
+            if (isolated) {
+                // a project cannot apply a plugin to another project: the build applies the root plugin itself
+                if (!GrailsPublishRootPlugin.isApplied(project)) {
+                    lifecycleOncePerBuild(project, "Isolated Projects is enabled, and the root project does not apply the plugin ${GrailsPublishRootPlugin.PLUGIN_ID}: " +
+                            'every project is uploaded on its own, as a release of its own. Apply that plugin in the root project to upload them together.')
+                }
             } else {
-                rootProjectPluginManager.apply(NexusPublishPlugin)
+                project.rootProject.pluginManager.apply(GrailsPublishRootPlugin)
             }
-
-            if (isRelease) {
-                project.rootProject.tasks.withType(InitializeNexusStagingRepository).configureEach { InitializeNexusStagingRepository task ->
-                    task.shouldRunAfter = project.tasks.withType(Sign)
-                }
+            // the project can also be published on its own: `:core:publish` uploads this project only
+            TaskProvider<UploadPublications> uploadProject = GrailsPublishRootPlugin.registerRemoteTasks(project, project.toString(), !isolated) { UploadPublications task ->
+                task.stagedDirectories.from(project.files(stagingDirectory).builtBy(stage))
             }
-
-            // The close and release tasks of the Nexus publish plugin (2.0.0) cannot be stored in the configuration
-            // cache when they run without its publishing tasks, as in a release closing the staging repository in a
-            // separate build: their transition check options reach the Nexus extension, and through it the project.
-            // Marked as not compatible, Gradle runs such a build without storing a configuration cache entry instead
-            // of failing it. Builds running them with the publishing tasks store no entry either way, since the Nexus
-            // plugin configures its repository with explicit credentials. The marking is registered once per build,
-            // however many projects publish through Nexus.
-            ExtraPropertiesExtension buildProperties = project.gradle.extensions.extraProperties
-            if (!buildProperties.has(NEXUS_TRANSITION_TASKS_MARKED)) {
-                buildProperties.set(NEXUS_TRANSITION_TASKS_MARKED, true)
-                project.rootProject.tasks.withType(AbstractTransitionNexusStagingRepositoryTask).configureEach { AbstractTransitionNexusStagingRepositoryTask task ->
-                    task.notCompatibleWithConfigurationCache('The staging repository transition tasks of the Nexus publish plugin reference the project')
-                }
+            project.tasks.named(PublishingPlugin.PUBLISH_LIFECYCLE_TASK_NAME).configure { Task task ->
+                task.dependsOn(uploadProject)
             }
-
-            if (!hasNexusPublishApplied) {
-                project.rootProject.extensions.configure(NexusPublishExtension) { NexusPublishExtension it ->
-                    if (nexusPublishDescription) {
-                        it.repositoryDescription.set(nexusPublishDescription)
-                    }
-                    it.repositories { NexusRepositoryContainer repoContainer ->
-                        repoContainer.sonatype { NexusRepository repo ->
-                            if (nexusPublishUrl) {
-                                repo.nexusUrl.set(project.uri(nexusPublishUrl))
-                            }
-                            if (nexusPublishSnapshotUrl) {
-                                repo.snapshotRepositoryUrl.set(project.uri(nexusPublishSnapshotUrl))
-                            }
-                            repo.username.set(nexusPublishUsername)
-                            repo.password.set(nexusPublishPassword)
-                            if (nexusPublishStagingProfileId) {
-                                repo.stagingProfileId.set(nexusPublishStagingProfileId)
-                            }
-                        }
-                    }
-                }
+            // a project that is not published has nothing of its own to upload, release, drop or report on
+            final Provider<Boolean> published = extension.enabled
+            project.tasks.withType(AbstractRemotePublishTask).configureEach { AbstractRemotePublishTask task ->
+                task.onlyIf('the project is published (grailsPublish.enabled)') { published.get() }
             }
         }
 
+        final String versionAssumedFrom = assumedVersion
         project.afterEvaluate {
             final ExtensionContainer extensionContainer = project.extensions
 
+            if (!extension.enabled.get()) {
+                // no publication is created, so there is nothing to stage, sign, upload or install
+                LOG.lifecycle('Project {} is not published: grailsPublish.enabled is false', project.path)
+                return
+            }
+            if (versionAssumedFrom != null) {
+                checkAssumedVersion(project, versionAssumedFrom)
+            }
             validateProjectPublishable(project as Project)
 
             project.extensions.configure(PublishingExtension) { PublishingExtension pe ->
                 final GrailsPublishExtension gpe = extensionContainer.findByType(GrailsPublishExtension)
 
-                final def mavenPublishUrl = findProjectProperty(project, 'mavenPublishUrl') ?: System.getenv('MAVEN_PUBLISH_URL')
-                if (useMavenPublish) {
-                    System.setProperty('org.gradle.internal.publish.checksums.insecure', true as String)
-
-                    pe.repositories { RepositoryHandler repoHandler ->
-                        final String mavenPublishUsername = findProjectProperty(project, 'mavenPublishUsername') ?: System.getenv('MAVEN_PUBLISH_USERNAME')
-                        final String mavenPublishPassword = findProjectProperty(project, 'mavenPublishPassword') ?: System.getenv('MAVEN_PUBLISH_PASSWORD')
-                        boolean explicitCredentials = mavenPublishUsername && mavenPublishPassword
-                        MavenArtifactRepository mavenRepository = repoHandler.maven { MavenArtifactRepository repo ->
-                            repo.name = MAVEN_REPOSITORY_NAME
-                            repo.url = mavenPublishUrl
-                            if (explicitCredentials) {
-                                // explicit credentials: Gradle runs builds publishing with them without storing a
-                                // configuration cache entry
-                                repo.credentials { PasswordCredentials credentials ->
-                                    credentials.username = mavenPublishUsername
-                                    credentials.password = mavenPublishPassword
-                                }
-                            }
-                        }
-                        // Adding the repository makes its name unique (e.g. maven2). Gradle reads credentials from
-                        // properties named after that final name, keeping publishing compatible with the configuration cache.
-                        if (!explicitCredentials && isHttpRepository(mavenRepository) && hasRepositoryCredentialProperties(project, mavenRepository.name)) {
-                            mavenRepository.credentials(PasswordCredentials)
-                        }
-
-                        def testRepoPath = gpe.testRepositoryPath.getOrNull()
-                        if (testRepoPath) {
-                            repoHandler.maven { MavenArtifactRepository repo ->
-                                repo.name = 'TestCaseMavenRepo'
-                                repo.url = testRepoPath
-                            }
-                        }
-                    }
-                } else {
-                    // This is a local publish. Add the test case repository if it's defined on the extension.
+                pe.repositories { RepositoryHandler repoHandler ->
                     def testRepoPath = gpe.testRepositoryPath.getOrNull()
                     if (testRepoPath) {
-                        pe.repositories { RepositoryHandler repoHandler ->
-                            repoHandler.maven { MavenArtifactRepository repo ->
-                                repo.name = 'TestCaseMavenRepo'
-                                repo.url = testRepoPath
-                            }
+                        repoHandler.maven { MavenArtifactRepository repo ->
+                            repo.name = 'TestCaseMavenRepo'
+                            repo.url = testRepoPath
                         }
                     }
                 }
@@ -534,10 +607,15 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
                                 if (component == null) {
                                     throw new InvalidUserDataException("Additional publication `${additional.name}` of project `${project.name}` requires a software component named `${componentName}`, but none exists. Create the component (e.g. via SoftwareComponentFactory.adhoc) before the project is evaluated, or set `componentName` to an existing component.")
                                 }
-                                // check once configuration is complete, since reading the component's variants locks
-                                // it against changes made later, such as in another afterEvaluate block
-                                project.gradle.taskGraph.whenReady {
-                                    requireNoDirectoryArtifacts(project, additional.name, component)
+                                // Checked when the pom of the publication is about to be generated, which every way of
+                                // publishing it needs: reading the component's variants earlier would lock it against
+                                // changes the build still makes.
+                                String additionalName = additional.name
+                                String pomTaskName = "generatePomFileFor${additionalName.capitalize()}Publication"
+                                project.tasks.withType(GenerateMavenPom).configureEach { GenerateMavenPom task ->
+                                    if (task.name == pomTaskName) {
+                                        requireNoDirectoryArtifacts(project, additionalName, component)
+                                    }
                                 }
                                 publication.from(component)
                                 attachDocsJars(project, publication, additional)
@@ -554,40 +632,12 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
                 }
             }
 
-            if (isRelease) {
-                extensionContainer.configure(SigningExtension) {
-                    it.required = isRelease
-                    if (localSigning) {
-                        it.useGpgCmd()
-                    }
-
-                    PublishingExtension publishing = project.extensions.getByType(PublishingExtension)
-                    it.sign(publishing.publications)
-                }
-
-                project.tasks.withType(Sign).configureEach {
-                    it.doFirst {
-                        if (!signingKeyId) {
-                            throw new InvalidUserDataException('A signing key is required to sign a release. Set GRAILS_PUBLISH_RELEASE=false to bypass signing.')
-                        }
-                    }
-                }
-                // When publications share an artifact, their sign tasks write the same signature file, and Gradle rejects a
-                // publish task reading another publication's signature without an ordering, see
-                // https://github.com/gradle/gradle/issues/26091. The plugin's own publications no longer share artifacts,
-                // but a build can still add one to several publications. This only orders the tasks and adds no work.
-                project.tasks.withType(AbstractPublishToMaven).configureEach {
-                    it.mustRunAfter(project.tasks.withType(Sign))
-                }
-            }
-
-            if (project.rootProject.tasks.names.contains('publishAllPublicationsToTestCaseMavenRepoRepository')) {
+            // reaching into the root project is not possible with Isolated Projects; such builds collect the tasks in their root project
+            if (!buildFeatures.isolatedProjects.active.get() && project.rootProject.tasks.names.contains('publishAllPublicationsToTestCaseMavenRepoRepository')) {
                 project.rootProject.tasks.named('publishAllPublicationsToTestCaseMavenRepoRepository').configure {
                     it.dependsOn(project.tasks.named('publishAllPublicationsToTestCaseMavenRepoRepository'))
                 }
             }
-
-            addInstallTaskAliases(project)
         }
     }
 
@@ -800,16 +850,6 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
                 publication.artifactId == other.artifactId && publication.version == other.version
     }
 
-    private static boolean isHttpRepository(MavenArtifactRepository repository) {
-        repository.url?.scheme in ['http', 'https']
-    }
-
-    /** Whether the Gradle properties for the repository's final name are set */
-    private static boolean hasRepositoryCredentialProperties(Project project, String repositoryName) {
-        project.providers.gradleProperty("${repositoryName}Username").present &&
-                project.providers.gradleProperty("${repositoryName}Password").present
-    }
-
     /**
      * Ensure Gradle module metadata includes resolved versions for all dependencies. Without this,
      * dependencies declared without an explicit version (relying on a platform/BOM) are published
@@ -993,7 +1033,7 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
     }
 
     protected void registerValidationTask(Project project, String taskName, Closure c) {
-        project.plugins.withId(MAVEN_PUBLISH_PLUGIN_ID) {
+        project.pluginManager.withPlugin(MAVEN_PUBLISH_PLUGIN_ID) {
             TaskProvider<? extends Task> publishTask = project.tasks.named('publish')
 
             TaskProvider validateTask = project.tasks.register(taskName, c)
@@ -1067,18 +1107,19 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
      * publishes differently from the others still logs its own message, once.
      */
     private void lifecycleOncePerBuild(Project project, String message) {
-        if (buildFeatures.isolatedProjects.active.get()) {
-            // the extensions of the build cannot be accessed, so each project logs its own messages
+        MessageLog log = project.gradle.sharedServices.registerIfAbsent(MESSAGE_LOG_SERVICE, MessageLog) { }.get()
+        if (log.firstTime(message)) {
             LOG.lifecycle(message)
-            return
         }
-        ExtraPropertiesExtension buildProperties = project.gradle.extensions.extraProperties
-        if (!buildProperties.has(LIFECYCLE_MESSAGES_LOGGED)) {
-            buildProperties.set(LIFECYCLE_MESSAGES_LOGGED, new HashSet<String>())
-        }
-        Set<String> logged = buildProperties.get(LIFECYCLE_MESSAGES_LOGGED) as Set<String>
-        if (logged.add(message)) {
-            LOG.lifecycle(message)
+    }
+
+    /** Remembers the messages already logged in this build; shared by the projects without one reaching into another */
+    static abstract class MessageLog implements BuildService<BuildServiceParameters.None> {
+
+        private final Set<String> logged = ConcurrentHashMap.newKeySet()
+
+        boolean firstTime(String message) {
+            logged.add(message)
         }
     }
 
@@ -1311,11 +1352,34 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         if (!javaPlugin && !javaPlatform) {
             throw new InvalidUserCodeException('Grails Publish Plugin requires the Java Platform or Java Plugin to be applied to the project.')
         }
+    }
 
-        if (javaPlatform) {
-            return
-        }
+    /** What the pom of a Gradle plugin marker is completed with: the description of the project, as plain values */
+    private static Map<String, Object> pluginMarkerMetadata(GrailsPublishExtension gpe) {
+        License license = gpe.license
+        License known = License.LICENSES.get(license?.name)
+        License effective = known ?: (license?.name && license?.url ? license : null)
+        [
+                name               : gpe.title.orNull,
+                description        : gpe.desc.orNull,
+                url                : gpe.websiteUrl.orNull,
+                licenseName        : effective?.name,
+                licenseUrl         : effective?.url,
+                licenseDistribution: effective?.distribution,
+                scmUrl             : gpe.scmUrl.orNull,
+                scmConnection      : gpe.scmUrlConnection.orNull,
+                developers         : gpe.developers.getOrElse([]).collect { MavenPomDeveloper developer ->
+                    [id: developer.id.orNull, name: developer.name.orNull] as Map<String, String>
+                },
+        ] as Map<String, Object>
+    }
 
+    /**
+     * Sets a Java project up for publishing as soon as the Java plugin is applied, before or after this one: the
+     * sources and javadoc jars, the groovydoc in place of the javadoc, and the jar of the test classes. The tasks are
+     * configured lazily, so they see what the build configures later.
+     */
+    protected void configureJavaProject(Project project) {
         project.extensions.configure(JavaPluginExtension) {
             it.withJavadocJar()
             it.withSourcesJar()
@@ -1404,14 +1468,18 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         project.tasks.register('testSourcesJar', Jar).configure { Jar jar ->
             // capture the provider at configuration time, the project is not available to onlyIf with the configuration cache
             Provider<Boolean> publishTestSources = project.extensions.getByType(GrailsPublishExtension).publishTestSources
-            jar.onlyIf { Task task ->
-                publishTestSources.get() && !(task as Jar).source.files.isEmpty()
-            }
-            jar.dependsOn('testClasses')
+            // (A check for the jar having nothing to package used to follow; it never held, since the source of a jar
+            // always includes its manifest, and the publication carries the jar whenever the test sources are published.)
+            jar.onlyIf('the test sources are published (grailsPublish.publishTestSources)') { publishTestSources.get() }
             configureReproducibleJar(jar)
             SourceSetContainer sourceSets = GrailsPublishGradlePlugin.findSourceSets(project)
             def testSourceSet = sourceSets.named('test').get()
-            jar.from(testSourceSet.output)
+            // The test output, and with it the tasks compiling the tests, is only an input while the jar is published.
+            // A skipped task still runs its dependencies, so a build depending on every Jar task of the project (as
+            // grails-core does for its checksums) would otherwise compile the tests of every project just to skip this
+            // jar. The output carries the tasks that build it, so no explicit dependency on testClasses is declared.
+            FileCollection noTestOutput = project.objects.fileCollection()
+            jar.from(publishTestSources.map { Boolean publish -> publish ? testSourceSet.output : noTestOutput })
             jar.archiveClassifier.set('tests')
             jar.group = BUILD_GROUP
         }

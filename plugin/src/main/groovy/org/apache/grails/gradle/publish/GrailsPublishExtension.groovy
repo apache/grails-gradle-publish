@@ -152,6 +152,13 @@ class GrailsPublishExtension {
     final Property<Boolean> transitiveDependencies
 
     /**
+     * Whether the project is published; true unless set otherwise. For a build that applies the plugin to all of its
+     * projects by convention, a project sets this to false to stay out: it then has no publication, is not staged,
+     * uploaded or installed, and needs none of the other settings.
+     */
+    final Property<Boolean> enabled
+
+    /**
      * Additional publications published alongside the primary publication, each under its own
      * artifactId with its own dependency graph; registered via {@link #additionalPublication}
      */
@@ -165,6 +172,7 @@ class GrailsPublishExtension {
         this.objects = objects
         this.project = project
 
+        enabled = objects.property(Boolean).convention(true)
         // the plugin replaces this convention with its full property lookup (build script and parent project ext)
         githubSlug = objects.property(String).convention(project.providers.gradleProperty('githubSlug'))
         websiteUrl = objects.property(String).convention(project.provider {
