@@ -263,6 +263,47 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
         pom.contains('<name>Simple Library</name>')
     }
 
+    def "a release publishes without the sha256 and sha512 checksums when #setting is false"() {
+        given: 'a release version, a keyring to sign with, and a Nexus to stage in'
+        TestSigningKey key = TestSigningKey.generate()
+        File keyring = key.writeSecretKeyRing(createTempRepository('keyring').resolve('secring.gpg').toFile())
+        MockNexus nexus = startNexus("org.grails.example:${ARTIFACT_ID}:${RELEASE_VERSION}")
+
+        GradleRunner runner = setupExample(ARTIFACT_ID)
+        runner = setGradleProperty('projectVersion', RELEASE_VERSION, runner)
+        if (property) {
+            runner = setGradleProperty('nexusPublishSha2Checksums', 'false', runner)
+        }
+        runner = withEnvironment(runner, nexus.environment + environment + [
+                SIGNING_KEY       : key.keyId,
+                SIGNING_KEYRING   : keyring.absolutePath,
+                SIGNING_PASSPHRASE: key.passphrase,
+        ])
+
+        when:
+        BuildResult result = run(runner, 'publishToSonatype')
+
+        then:
+        result.task(':publishMavenPublicationToSonatypeRepository').outcome == TaskOutcome.SUCCESS
+        nexus.unmatchedRequests.isEmpty()
+
+        and: 'every artifact is uploaded with its signature and the checksums Maven Central requires'
+        Set<String> uploads = nexus.stagingUploads.keySet()
+        String prefix = "org/grails/example/simple-library/${RELEASE_VERSION}/simple-library-${RELEASE_VERSION}"
+        List<String> expected = PUBLISHED_SUFFIXES.collectMany { suffix ->
+            ['', '.md5', '.sha1', '.asc'].collect { sidecar -> "${prefix}${suffix}${sidecar}" as String }
+        }
+        expected - uploads == []
+
+        and: 'no sha256 or sha512 checksum is uploaded'
+        uploads.findAll { it.endsWith('.sha256') || it.endsWith('.sha512') }.isEmpty()
+
+        where:
+        setting                                         | property | environment
+        'the nexusPublishSha2Checksums property'        | true     | [:]
+        'the NEXUS_PUBLISH_SHA2_CHECKSUMS variable'     | false    | [NEXUS_PUBLISH_SHA2_CHECKSUMS: 'false']
+    }
+
     def "a release can be staged, published, closed and released in separate builds, the way grails-core releases"() {
         given:
         TestSigningKey key = TestSigningKey.generate()

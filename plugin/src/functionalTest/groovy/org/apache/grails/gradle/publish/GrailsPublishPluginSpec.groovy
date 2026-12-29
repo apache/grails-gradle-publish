@@ -1629,6 +1629,33 @@ publishing {
         !result.output.contains(":testClasses")
     }
 
+    def "a task depending on every jar of the project does not compile the tests"() {
+        given:
+        GradleRunner runner = setupTestResourceProject('other-artifacts', 'simple-project')
+        runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
+        runner = addEnvironmentVariable("GRAILS_PUBLISH_RELEASE", "false", runner)
+
+        and: 'a test class, and a task depending on the jars, as the checksum tasks of grails-core do'
+        File testSource = new File(runner.projectDir, 'src/test/groovy/org/grails/example/MyProjectTest.groovy')
+        testSource.parentFile.mkdirs()
+        testSource.text = 'package org.grails.example\n\nclass MyProjectTest {}\n'
+        new File(runner.projectDir, 'build.gradle') << """
+tasks.register('allJars') {
+    dependsOn(tasks.withType(Jar))
+}
+"""
+
+        when:
+        def result = executeTask("allJars", runner)
+
+        then: 'the tests jar is skipped, as publishTestSources is off'
+        result.output.contains(":testSourcesJar SKIPPED")
+
+        and: 'the tests are not compiled for it'
+        !result.output.contains(":compileTestGroovy")
+        !result.output.contains(":testClasses")
+    }
+
     def "a Nexus URL set only on a parent project is used by a build publishing through Nexus, with a warning"() {
         given:
         GradleRunner runner = setupTestResourceProject('other-artifacts', 'properties-from-parent-project')
