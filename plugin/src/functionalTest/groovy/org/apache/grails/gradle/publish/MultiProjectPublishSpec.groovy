@@ -263,6 +263,95 @@ class MultiProjectPublishSpec extends GradleSpecification {
                 .every { findJarFileEntry(it, sourcesJar) }
     }
 
+    def "a root project that registers its own publish task keeps it, and it uploads the build - registered #when the plugin is applied"() {
+        given:
+        File repository = File.createTempDir('multi-project-repository')
+        toCleanup << repository
+        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-all')
+        runner = setGradleProperty('projectVersion', '0.0.1-SNAPSHOT', runner)
+        runner = addEnvironmentVariable('MAVEN_PUBLISH_URL', repository.toURI().toString(), runner)
+        File buildFile = new File(runner.projectDir, 'build.gradle')
+        String ownTask = """
+tasks.register('publish') {
+    doLast { println 'the publish task of the root build script' }
+}
+"""
+        if (when == 'after') {
+            buildFile << ownTask
+        } else {
+            assert buildFile.text.contains('subprojects {')
+            buildFile.text = buildFile.text.replaceFirst(/subprojects \{/, java.util.regex.Matcher.quoteReplacement(ownTask + '\nsubprojects {'))
+        }
+
+        when:
+        BuildResult result = executeTask('publish', runner)
+
+        then:
+        result.output.contains('the publish task of the root build script')
+        result.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
+        publishedModules(repository) == ['subproject1', 'subproject2']
+
+        where:
+        when << ['before', 'after']
+    }
+
+    def "subprojects that each load the plugin in a class loader of their own publish together"() {
+        given: 'a root project without the plugin, and two subprojects with different buildscript classpaths'
+        File repository = File.createTempDir('multi-project-repository')
+        toCleanup << repository
+        File projectDir = createProjectDir('separate-class-loaders').toFile()
+        new File(projectDir, 'settings.gradle').text = "rootProject.name = 'separate-class-loaders'\ninclude 'first', 'second'\n"
+        new File(projectDir, 'build.gradle').text = '// the root project applies nothing\n'
+        new File(projectDir, 'gradle.properties').text = 'projectVersion=0.0.1-SNAPSHOT\n'
+        [first: 'commons-io:commons-io:2.16.1', second: 'org.apache.commons:commons-lang3:3.17.0'].each { String name, String extra ->
+            File directory = new File(projectDir, name)
+            new File(directory, 'src/main/java/org/grails/example').mkdirs()
+            new File(directory, "src/main/java/org/grails/example/${name.capitalize()}.java").text =
+                    "package org.grails.example;\n\npublic class ${name.capitalize()} {}\n"
+            new File(directory, 'build.gradle').text = """
+                buildscript {
+                    repositories {
+                        maven { url = System.getenv('LOCAL_MAVEN_PATH') }
+                        mavenCentral()
+                    }
+                    dependencies {
+                        classpath "org.apache.grails.gradle:grails-publish:\$grailsGradlePluginVersion"
+                        // a classpath of its own, so that Gradle gives this project a class loader of its own
+                        classpath '${extra}'
+                    }
+                }
+                apply plugin: 'java-library'
+                apply plugin: 'org.apache.grails.gradle.grails-publish'
+
+                version = projectVersion
+                group = 'org.grails.example'
+
+                grailsPublish {
+                    githubSlug = 'apache/grails-core'
+                    license {
+                        name = 'Apache-2.0'
+                    }
+                    title = 'Separate class loaders - ${name}'
+                    desc = 'A project loading the plugin in its own class loader'
+                    developers = [jdaugherty: 'James Daugherty']
+                }
+            """.stripIndent()
+        }
+        GradleRunner runner = addEnvironmentVariable('MAVEN_PUBLISH_URL', repository.toURI().toString(), setupProject(projectDir.toPath()))
+
+        when: 'the whole build is published, then one project on its own'
+        BuildResult all = executeTask('publish', runner)
+        BuildResult one = executeTask(':second:publish', runner)
+
+        then: 'the root project uploads once for both, and the second project can still publish itself'
+        all.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
+        all.task(':first:uploadPublications').outcome == TaskOutcome.SKIPPED
+        all.task(':second:uploadPublications').outcome == TaskOutcome.SKIPPED
+        one.task(':second:uploadPublications').outcome == TaskOutcome.SUCCESS
+        one.task(':uploadPublications') == null
+        publishedModules(repository) == ['first', 'second']
+    }
+
     def "a staging directory only ever holds what the current build staged"() {
         given:
         File repository = File.createTempDir('multi-project-repository')

@@ -44,6 +44,7 @@ import org.gradle.api.services.BuildServiceParameters
 import org.gradle.api.services.BuildServiceSpec
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.publish.plugins.PublishingPlugin
+import org.gradle.api.tasks.TaskContainer
 import org.gradle.api.tasks.TaskProvider
 
 /**
@@ -120,13 +121,14 @@ class GrailsPublishRootPlugin implements Plugin<Project> {
             })
         }
 
-        // The `publish` lifecycle task of the root project is what uploads. Gradle's publishing plugin provides it, but
-        // cannot be applied to a project that is already evaluated, which the root project is when a subproject is the
-        // first to apply the Grails Publish plugin: then the task is registered here, unless the root project has one.
-        if (!project.state.executed) {
-            project.pluginManager.apply(PublishingPlugin)
-        } else if (!project.tasks.names.contains(PublishingPlugin.PUBLISH_LIFECYCLE_TASK_NAME)) {
-            project.tasks.register(PublishingPlugin.PUBLISH_LIFECYCLE_TASK_NAME) { Task task ->
+        // The `publish` task of the root project is what uploads the build. The root project may have one already, get
+        // one later (from Gradle's publishing plugin, or one its build script registers itself), or never have one: so
+        // nothing is registered here that such a task would clash with. One is created by a rule if it is asked for and
+        // the root project has none, and whichever `publish` task there is uploads (see below).
+        final TaskContainer tasks = project.tasks
+        tasks.addRule('Pattern: publish: Publishes all publications produced by this build.') { String name ->
+            if (name == PublishingPlugin.PUBLISH_LIFECYCLE_TASK_NAME && !tasks.names.contains(name)) {
+                Task task = tasks.create(name)
                 task.group = PublishingPlugin.PUBLISH_TASK_GROUP
                 task.description = 'Publishes all publications produced by this build.'
             }
@@ -153,8 +155,9 @@ class GrailsPublishRootPlugin implements Plugin<Project> {
                 task.stagedDirectories.from(shared)
             }
         }
-        project.tasks.named(PublishingPlugin.PUBLISH_LIFECYCLE_TASK_NAME).configure {
-            it.dependsOn(upload)
+        // by name, for a task that exists now or is added later, without creating any other task
+        project.tasks.named { String name -> name == PublishingPlugin.PUBLISH_LIFECYCLE_TASK_NAME }.configureEach { Task task ->
+            task.dependsOn(upload)
         }
     }
 
