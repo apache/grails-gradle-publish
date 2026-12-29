@@ -59,6 +59,7 @@ import org.gradle.api.file.CopySpec
 import org.gradle.api.file.RegularFile
 import org.gradle.api.internal.component.SoftwareComponentInternal
 import org.gradle.api.file.DuplicatesStrategy
+import org.gradle.api.file.FileCollection
 import org.gradle.api.file.FileTreeElement
 import org.gradle.api.plugins.ExtensionContainer
 import org.gradle.api.plugins.ExtraPropertiesExtension
@@ -206,6 +207,7 @@ The credentials and connection url must be specified as a project property or an
     NEXUS_PUBLISH_URL
     NEXUS_PUBLISH_SNAPSHOT_URL
     NEXUS_PUBLISH_STAGING_PROFILE_ID
+    NEXUS_PUBLISH_SHA2_CHECKSUMS (optional, `false` skips the sha256 and sha512 checksums)
 
 When using `NEXUS_PUBLISH`, either the property `signing.secretKeyRingFile` must be set to the path of the GPG keyring file or local gpg must be configured to sign artifacts.
 
@@ -377,6 +379,17 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             final String nexusPublishPassword = findProjectProperty(project, 'nexusPublishPassword') ?: System.getenv('NEXUS_PUBLISH_PASSWORD') ?: ''
             final String nexusPublishStagingProfileId = findProjectProperty(project, 'nexusPublishStagingProfileId') ?: System.getenv('NEXUS_PUBLISH_STAGING_PROFILE_ID') ?: ''
             final String nexusPublishDescription = findProjectProperty(project, 'nexusPublishDescription') ?: System.getenv('NEXUS_PUBLISH_DESCRIPTION') ?: ''
+
+            // Gradle uploads the md5, sha1, sha256 and sha512 checksums of every file, signatures included. Maven Central
+            // only requires md5 and sha1, so a build can opt out of the other two, which are 40% of its uploads.
+            // Not the Elvis operator: a property set to the Boolean false must not fall through to the environment
+            // variable. The setting applies to the whole build, so a value inherited from a parent project is expected.
+            final Object sha2ChecksumsProperty = findProjectProperty(project, 'nexusPublishSha2Checksums', true)
+            final Object nexusPublishSha2Checksums = sha2ChecksumsProperty != null ? sha2ChecksumsProperty : System.getenv('NEXUS_PUBLISH_SHA2_CHECKSUMS')
+            if (nexusPublishSha2Checksums != null && nexusPublishSha2Checksums.toString().trim().equalsIgnoreCase('false')) {
+                LOG.info('The sha256 and sha512 checksums are not published for project {}', project.name)
+                System.setProperty('org.gradle.internal.publish.checksums.insecure', true as String)
+            }
 
             // The nexus plugin is special since it must always be applied to the root project.
             // Handle when multiple subprojects exist and grailsPublish is defined in each one instead of at the root.
@@ -1407,11 +1420,14 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             jar.onlyIf { Task task ->
                 publishTestSources.get() && !(task as Jar).source.files.isEmpty()
             }
-            jar.dependsOn('testClasses')
             configureReproducibleJar(jar)
             SourceSetContainer sourceSets = GrailsPublishGradlePlugin.findSourceSets(project)
             def testSourceSet = sourceSets.named('test').get()
-            jar.from(testSourceSet.output)
+            // The test output, and with it the tasks compiling the tests, is only an input while the jar is published.
+            // A skipped task still runs its dependencies, so a build depending on every Jar task of the project (as
+            // grails-core does for its checksums) would otherwise compile the tests just to skip this jar.
+            FileCollection noTestOutput = project.objects.fileCollection()
+            jar.from(publishTestSources.map { Boolean publish -> publish ? testSourceSet.output : noTestOutput })
             jar.archiveClassifier.set('tests')
             jar.group = BUILD_GROUP
         }

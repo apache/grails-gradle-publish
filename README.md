@@ -179,6 +179,11 @@ new repository's final name enable this credential lookup.
     NEXUS_PUBLISH_SNAPSHOT_URL
     NEXUS_PUBLISH_STAGING_PROFILE_ID
 
+A `NEXUS_PUBLISH` build uploads the `md5`, `sha1`, `sha256` and `sha512` checksums of every file. Maven Central only
+requires `md5` and `sha1`, so a build with many artifacts can shorten its publish by setting the environment variable
+`NEXUS_PUBLISH_SHA2_CHECKSUMS` (or the `nexusPublishSha2Checksums` property) to `false`, which skips the `sha256` and
+`sha512` checksums for the whole build. A `MAVEN_PUBLISH` build never uploads them.
+
 By default, a `release` or `snapshot` build is determined by the `project.version` or `projectVersion` gradle property. To override this behavior, use the environment variable `GRAILS_PUBLISH_RELEASE` with a boolean value to indicate if the build is a `release` or `snapshot`.
 
 The plugin decides this when it is applied. A project that has no version yet at that point, such as one that applies

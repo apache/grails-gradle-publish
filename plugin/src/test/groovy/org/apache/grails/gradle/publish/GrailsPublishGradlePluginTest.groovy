@@ -733,6 +733,37 @@ class GrailsPublishGradlePluginTest extends Specification {
         task.mustRunAfter.getDependencies(task)*.name as Set<String>
     }
 
+    def 'the sha256 and sha512 checksums are skipped when nexusPublishSha2Checksums is #description'() {
+        given: 'a release, which publishes through Nexus'
+        String flag = 'org.gradle.internal.publish.checksums.insecure'
+        String before = System.getProperty(flag)
+        System.clearProperty(flag)
+        def project = ProjectBuilder.builder().withName('test-project').build()
+        project.version = '1.0.0'
+        project.extensions.extraProperties.set('nexusPublishSha2Checksums', value)
+        project.plugins.apply('java')
+
+        when:
+        project.plugins.apply('org.apache.grails.gradle.grails-publish')
+
+        then:
+        (System.getProperty(flag) == 'true') == skipped
+
+        cleanup:
+        if (before == null) {
+            System.clearProperty(flag)
+        } else {
+            System.setProperty(flag, before)
+        }
+
+        where:
+        description         | value   | skipped
+        'the Boolean false' | false   | true
+        'the String false'  | 'false' | true
+        'the Boolean true'  | true    | false
+        'the String true'   | 'true'  | false
+    }
+
     private static void configurePublishing(Project project) {
         GrailsPublishExtension gpe = project.extensions.getByType(GrailsPublishExtension)
         gpe.githubSlug.set('apache/grails-gradle-publish')
