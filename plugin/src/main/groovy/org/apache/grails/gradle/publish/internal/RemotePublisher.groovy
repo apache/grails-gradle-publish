@@ -140,9 +140,24 @@ class RemotePublisher implements Closeable {
 
     private void uploadToRepository(StagedRepository staged, String url, HttpCredentials credentials, Collection<String> skippedChecksums) {
         RepositoryAccess repository = repositoryAccess(url, credentials)
+        forgetRecordedRelease()
         LOG.lifecycle('Uploading to the Maven repository {}', repository.describe())
-        List<StagedFile> files = MavenMetadataMerger.merge(staged.filesWithout(skippedChecksums), repository)
+        List<StagedFile> files = MavenMetadataMerger.merge(staged.filesWithout(skippedChecksums), repository, configuration.parallelism)
         new ParallelUploader(repository, configuration.parallelism).upload(files)
+    }
+
+    /**
+     * What is uploaded now is complete once uploaded, so there is nothing to release or drop afterwards. A record of
+     * an earlier staged release must not stay behind: `publish releasePublications` would otherwise upload this and
+     * then release that.
+     */
+    private void forgetRecordedRelease() {
+        PublishState recorded = configuration.stateFile != null ? PublishState.read(configuration.stateFile) : null
+        if (recorded != null) {
+            LOG.lifecycle('This upload is complete once done, so the record of the earlier uploaded release {} ({}) is discarded. ' +
+                    'To release or drop that one, name it with GRAILS_PUBLISH_DEPLOYMENT_ID.', recorded.id, recorded.phase)
+            Files.deleteIfExists(configuration.stateFile)
+        }
     }
 
     private RepositoryAccess repositoryAccess(String url, HttpCredentials credentials) {
@@ -242,7 +257,7 @@ class RemotePublisher implements Closeable {
         state.write(configuration.stateFile)
 
         RepositoryAccess repository = new HttpRepositoryAccess(transport, nexus3.repositoryUrl(stagingRepository), nexus3Credentials())
-        List<StagedFile> files = MavenMetadataMerger.merge(staged.filesWithout(SHA2), repository)
+        List<StagedFile> files = MavenMetadataMerger.merge(staged.filesWithout(SHA2), repository, configuration.parallelism)
         new ParallelUploader(repository, configuration.parallelism).upload(files)
 
         LOG.lifecycle('Tagging {} module{} in the Nexus repository {} with {}', staged.modules.size(), staged.modules.size() == 1 ? '' : 's', stagingRepository, tag)
@@ -345,6 +360,11 @@ class RemotePublisher implements Closeable {
     void release() {
         PublishState state = requireState('release')
         if (state.type == PublishState.NEXUS3) {
+            // Nexus 3 has no notion of a complete staged release: it would move whatever carries the tag so far
+            if (state.phase == PublishState.UPLOADING) {
+                throw new InvalidUserDataException("The upload of the release tagged ${state.id} did not complete, so it is not released: " +
+                        'only part of it is uploaded and tagged. Drop it with `dropPublications` and upload it again.')
+            }
             Nexus3Client nexus3 = nexus3Client(state.url)
             LOG.lifecycle('Moving the release tagged {} from the Nexus repository {} to {}', state.id, state.stagingRepository, state.releaseRepository)
             int moved = nexus3.move(state.id, state.stagingRepository, state.releaseRepository)

@@ -239,7 +239,7 @@ class HttpTransportSpec extends Specification {
         storage.close()
     }
 
-    def 'a redirect on the same host keeps the credentials, and an upload is only redirected when the method is kept'() {
+    def 'a redirect on the same host keeps the credentials, and an upload is redirected with its method and body'() {
         given:
         server.expectations {
             GET('/old/file.txt') {
@@ -259,9 +259,14 @@ class HttpTransportSpec extends Specification {
                 responder { code(307).header('Location', '/new/upload.jar') }
             }
             PUT('/new/upload.jar') {
-                called 1
+                called 2
+                header 'Authorization', 'Basic ' + 'deployer:s3cret'.bytes.encodeBase64()
                 body('jar'.bytes, 'application/octet-stream')
                 responder { code(201) }
+            }
+            PUT('/see-other/upload.jar') {
+                called 1
+                responder { code(303).header('Location', '/new/upload.jar') }
             }
         }
         HttpCredentials credentials = HttpCredentials.basic('deployer', 's3cret')
@@ -269,11 +274,12 @@ class HttpTransportSpec extends Specification {
         expect:
         transport.get(URI.create(server.httpUrl('/old/file.txt')), credentials).text == 'moved'
 
-        and: 'a 302 would turn an upload into a download, so it is returned as it is'
-        transport.putBytes(URI.create(server.httpUrl('/old/upload.jar')), credentials, 'jar'.bytes).status == 302
-
-        and: 'a 307 keeps the upload'
+        and: 'a repository that moved redirects an upload too, as it does for Gradle'
+        transport.putBytes(URI.create(server.httpUrl('/old/upload.jar')), credentials, 'jar'.bytes).status == 201
         transport.putBytes(URI.create(server.httpUrl('/temporary/upload.jar')), credentials, 'jar'.bytes).status == 201
+
+        and: 'a 303 asks for a GET of another resource, which is not what an upload is'
+        transport.putBytes(URI.create(server.httpUrl('/see-other/upload.jar')), credentials, 'jar'.bytes).status == 303
         server.verify()
     }
 

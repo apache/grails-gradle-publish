@@ -224,6 +224,32 @@ class RemotePublisherSpec extends Specification {
         authorization.values().every { it == '' }
     }
 
+    def 'an upload that is complete once done discards the record of an earlier staged release, so that it cannot be released by mistake'() {
+        given: 'the record of a release that was staged and is waiting'
+        new PublishState(type: PublishState.NEXUS, id: REPOSITORY_ID, url: server.httpUrl('/service/local/'), phase: PublishState.UPLOADED)
+                .write(work.resolve('publish-state.json'))
+        staged.snapshot('org.example', 'core', '1.1.0-SNAPSHOT')
+        server.expectations {
+            GET('/maven/org/example/core/maven-metadata.xml') {
+                responder { code(404) }
+            }
+            PUT(startsWith('/maven/')) {
+                listener record
+                responder { code(201) }
+            }
+        }
+
+        when: 'a snapshot is published, and then a release is asked for'
+        publish(configuration()) { it.upload([staged.toFile()]) }
+        publish(configuration()) { it.release() }
+
+        then: 'there is nothing to release: the earlier one is not touched'
+        InvalidUserDataException e = thrown()
+        e.message.contains('this build has no record of one')
+        !Files.exists(work.resolve('publish-state.json'))
+        received.every { it.startsWith('PUT /maven/') }
+    }
+
     def 'a Maven repository in a local directory is published to as well'() {
         given:
         staged.release('org.example', 'core', '1.1.0')
@@ -754,6 +780,21 @@ class RemotePublisherSpec extends Specification {
         server.verify()
         received == ['POST /service/rest/v1/staging/move/maven-releases']
         PublishState.read(work.resolve('publish-state.json')).phase == PublishState.RELEASED
+    }
+
+    def 'a Nexus 3 release whose upload did not complete is not released, since only part of it is tagged'() {
+        given:
+        new PublishState(type: PublishState.NEXUS3, id: 'example-1.0.0', url: server.httpUrl, stagingRepository: 'maven-staging',
+                releaseRepository: 'maven-releases', phase: PublishState.UPLOADING).write(work.resolve('publish-state.json'))
+
+        when:
+        publish(configuration()) { it.release() }
+
+        then: 'nothing is asked of Nexus'
+        InvalidUserDataException e = thrown()
+        e.message.contains('The upload of the release tagged example-1.0.0 did not complete, so it is not released')
+        e.message.contains('dropPublications')
+        received.empty
     }
 
     def 'a staged Nexus 3 release is dropped by deleting what carries its tag from the staging repository, and the tag'() {

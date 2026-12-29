@@ -69,11 +69,40 @@ class HttpTransport implements Closeable {
                 // redirects are followed here, so that credentials are never sent on to another host
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .executor(executor)
+        Authenticator proxyAuthenticator = proxyAuthenticator()
+        if (proxyAuthenticator != null) {
+            builder.authenticator(proxyAuthenticator)
+        }
         SSLContext sslContext = trustStoreContext()
         if (sslContext != null) {
             builder.sslContext(sslContext)
         }
         this.client = builder.build()
+    }
+
+    /**
+     * Credentials for a proxy, from the system properties Gradle itself reads them from ({@code https.proxyUser} and
+     * {@code https.proxyPassword}, or the {@code http.} ones), only ever given to a proxy. Note that the JDK does not
+     * send basic credentials to the proxy of an https connection unless {@code jdk.http.auth.tunneling.disabledSchemes}
+     * is set to an empty value.
+     */
+    private static Authenticator proxyAuthenticator() {
+        Map<String, String> users = [https: System.getProperty('https.proxyUser'), http: System.getProperty('http.proxyUser')]
+        if (!users.values().any()) {
+            return null
+        }
+        new Authenticator() {
+            @Override
+            protected PasswordAuthentication getPasswordAuthentication() {
+                if (requestorType != Authenticator.RequestorType.PROXY) {
+                    return null
+                }
+                String scheme = users[requestingProtocol?.toLowerCase()] ? requestingProtocol.toLowerCase() : users.find { it.value }?.key
+                String user = users[scheme]
+                String password = System.getProperty("${scheme}.proxyPassword")
+                user != null ? new PasswordAuthentication(user, (password ?: '').toCharArray()) : null
+            }
+        }
     }
 
     HttpSettings getSettings() {
@@ -173,8 +202,8 @@ class HttpTransport implements Closeable {
     private static final int MAX_REDIRECTS = 5
 
     /**
-     * Sends the request and follows redirects: any for a GET, and those that keep the method and the body (307, 308)
-     * for the others. The credentials are only sent to the host they were given for: some repositories redirect a
+     * Sends the request and follows redirects, keeping the method and the body (a repository behind a proxy or moved
+     * to another path may redirect an upload). The credentials are only sent to the host they were given for: some repositories redirect a
      * download to a storage service, which must not receive them (and may reject a request carrying them).
      */
     private HttpResult send(String method, URI uri, HttpCredentials credentials, Map<String, String> headers,
@@ -182,7 +211,9 @@ class HttpTransport implements Closeable {
         URI current = uri
         for (int redirects = 0; ; redirects++) {
             HttpResult result = sendOnce(method, current, sameOrigin(uri, current) ? credentials : null, headers, body, timeout)
-            boolean redirect = result.status in [307, 308] || (method == 'GET' && result.status in [301, 302, 303])
+            // as Gradle's own repository transport does, a redirect keeps the method and the body; only a 303, which
+            // asks for a GET of another resource, is followed for downloads alone
+            boolean redirect = result.status in [301, 302, 307, 308] || (method == 'GET' && result.status == 303)
             String location = result.headers.find { it.key.equalsIgnoreCase('Location') }?.value?.find()
             if (!redirect || !location || redirects >= MAX_REDIRECTS) {
                 return result

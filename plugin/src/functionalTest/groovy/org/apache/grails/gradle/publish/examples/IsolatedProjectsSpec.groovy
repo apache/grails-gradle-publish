@@ -201,7 +201,6 @@ class IsolatedProjectsSpec extends ExampleProjectSpecification {
         BuildResult result = run(runner, 'publish')
 
         then: 'the rest of the build is published'
-        result.output.contains('Project :extras is not published: grailsPublish.enabled is false')
         result.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
         publishedModules(repository) == ['core']
 

@@ -30,7 +30,9 @@ import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.artifacts.ArtifactView
+import org.codehaus.groovy.runtime.InvokerHelper
 import org.gradle.api.artifacts.Configuration
+import org.gradle.api.artifacts.Dependency
 import org.gradle.api.attributes.Attribute
 import org.gradle.api.attributes.AttributeContainer
 import org.gradle.api.attributes.Category
@@ -92,6 +94,11 @@ class GrailsPublishRootPlugin implements Plugin<Project> {
      * current build, without any project reaching into another.
      */
     static abstract class Marker implements BuildService<MarkerParameters> {
+
+        /** Whether the root project's task of that name runs in this build */
+        boolean covers(String taskName) {
+            parameters.rootTasks.get().contains(taskName)
+        }
     }
 
     /** Whether the root project of the build applies this plugin */
@@ -125,16 +132,15 @@ class GrailsPublishRootPlugin implements Plugin<Project> {
             }
         }
 
-        Configuration staged = project.configurations.create(STAGED_CONFIGURATION) { Configuration configuration ->
-            configuration.description = 'The staged publications of every project of the build that publishes'
-            configuration.canBeConsumed = false
-            configuration.canBeResolved = true
-            stagedAttributes(project, configuration.attributes)
-        }
-        // only names and paths of the other projects are read, which Isolated Projects allows
-        for (Project other : project.subprojects) {
-            project.dependencies.add(STAGED_CONFIGURATION, project.dependencies.project([path: other.path] as Map<String, ?>))
-        }
+        // Only names and paths of the other projects are read, which Isolated Projects allows. The configuration is a
+        // detached one: it can only be resolved leniently (most projects offer nothing to it), so it is kept away from
+        // tools that resolve every configuration of a project, and out of the `dependencies` report.
+        Dependency[] projects = project.subprojects.collect { Project other ->
+            project.dependencies.project([path: other.path] as Map<String, ?>)
+        } as Dependency[]
+        Configuration staged = project.configurations.detachedConfiguration(projects)
+        staged.description = 'The staged publications of every project of the build that publishes'
+        stagedAttributes(project, staged.attributes)
         // projects that do not publish have nothing to offer and are left out
         FileCollection stagedDirectories = staged.incoming.artifactView { ArtifactView.ViewConfiguration view ->
             view.lenient(true)
@@ -173,9 +179,13 @@ class GrailsPublishRootPlugin implements Plugin<Project> {
             def marker = root ? null : project.gradle.sharedServices.registrations.findByName(MARKER_SERVICE)
             if (marker != null) {
                 String taskName = task.name
-                Provider<Marker> service = marker.service as Provider<Marker>
+                // Called by name: a build that loads the plugin in more than one class loader (two subprojects with
+                // their own buildscript classpath) registers the service with the class of the first of them
+                Provider<BuildService<BuildServiceParameters>> service = marker.service as Provider<BuildService<BuildServiceParameters>>
                 task.usesService(service)
-                task.supersededByRoot.set(service.map { Marker rootMarker -> rootMarker.parameters.rootTasks.get().contains(taskName) })
+                task.supersededByRoot.set(service.map { BuildService<BuildServiceParameters> rootMarker ->
+                    InvokerHelper.invokeMethod(rootMarker, 'covers', taskName) as Boolean
+                })
                 task.onlyIf('the task of the same name of the root project, which covers this project, does not run') { Task candidate ->
                     !((AbstractRemotePublishTask) candidate).supersededByRoot.getOrElse(false)
                 }
@@ -221,8 +231,9 @@ class GrailsPublishRootPlugin implements Plugin<Project> {
 
     private static void configure(Project project, AbstractRemotePublishTask task, Provider<Directory> workDirectory, boolean readParents) {
         task.releaseOverride.set(project.providers.environmentVariable(GrailsPublishGradlePlugin.ENVIRONMENT_VARIABLE_BASED_RELEASE))
-        task.snapshotPublishType.set(setting(project, GrailsPublishGradlePlugin.SNAPSHOT_PUBLISH_TYPE_PROPERTY, null))
-        task.releasePublishType.set(setting(project, GrailsPublishGradlePlugin.RELEASE_PUBLISH_TYPE_PROPERTY, null))
+        // read like the project plugin reads them (own ext, Gradle property, parent ext), so that both agree
+        task.snapshotPublishType.set(setting(project, GrailsPublishGradlePlugin.SNAPSHOT_PUBLISH_TYPE_PROPERTY, null, readParents))
+        task.releasePublishType.set(setting(project, GrailsPublishGradlePlugin.RELEASE_PUBLISH_TYPE_PROPERTY, null, readParents))
 
         task.mavenUrl.set(setting(project, 'mavenPublishUrl', 'MAVEN_PUBLISH_URL', readParents))
         // the names Gradle itself reads the credentials of a repository named `maven` from are accepted as well
@@ -266,7 +277,8 @@ class GrailsPublishRootPlugin implements Plugin<Project> {
         task.stateFile.set(workDirectory.map { Directory directory -> directory.file('publish-state.json') })
         task.workDirectory.set(workDirectory)
         // `clean publish` must not delete the record of the upload half way through
-        task.mustRunAfter(project.tasks.matching { Task candidate -> candidate.name == 'clean' })
+        // by name, without creating the other tasks of the project
+        task.mustRunAfter(project.tasks.named { String name -> name == 'clean' })
     }
 
     /**

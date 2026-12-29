@@ -47,17 +47,29 @@ class UploadManifest {
         }
     }
 
-    synchronized boolean isUploaded(StagedFile staged) {
-        String recorded = uploaded[staged.path]
-        recorded != null && recorded == checksum(staged)
+    /** Hashing a file takes time and is done outside of the lock, once per file */
+    private final Map<String, String> checksums = new java.util.concurrent.ConcurrentHashMap<>()
+
+    boolean isUploaded(StagedFile staged) {
+        String recorded
+        synchronized (this) {
+            recorded = uploaded[staged.path]
+        }
+        recorded != null && recorded == checksumOf(staged)
     }
 
-    synchronized void record(StagedFile staged) {
-        String checksum = checksum(staged)
-        uploaded[staged.path] = checksum
-        Files.createDirectories(file.parent)
-        Files.write(file, "${checksum} ${staged.path}\n".getBytes(StandardCharsets.UTF_8),
-                StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+    void record(StagedFile staged) {
+        String checksum = checksumOf(staged)
+        synchronized (this) {
+            uploaded[staged.path] = checksum
+            Files.createDirectories(file.parent)
+            Files.write(file, "${checksum} ${staged.path}\n".getBytes(StandardCharsets.UTF_8),
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+        }
+    }
+
+    private String checksumOf(StagedFile staged) {
+        checksums.computeIfAbsent(staged.path) { String path -> checksum(staged) }
     }
 
     synchronized int size() {

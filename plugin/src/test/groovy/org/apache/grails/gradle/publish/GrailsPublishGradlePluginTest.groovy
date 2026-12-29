@@ -101,7 +101,6 @@ class GrailsPublishGradlePluginTest extends Specification {
                 'check',
                 'clean',
                 'dropPublications',
-                'install',
                 'prepareGrailsStaging',
                 'publicationStatus',
                 'publish',
@@ -156,7 +155,6 @@ class GrailsPublishGradlePluginTest extends Specification {
                 'grailsPublishValidation',
                 'help',
                 'init',
-                'install',
                 'jar',
                 'javaToolchains',
                 'javadoc',
@@ -199,7 +197,6 @@ class GrailsPublishGradlePluginTest extends Specification {
         then:
         project.tasks.names.toList() == [
                 'dropPublications',
-                'install',
                 'prepareGrailsStaging',
                 'publicationStatus',
                 'publish',
@@ -254,7 +251,6 @@ class GrailsPublishGradlePluginTest extends Specification {
                 'grailsPublishValidation',
                 'help',
                 'init',
-                'install',
                 'jar',
                 'javaToolchains',
                 'javadoc',
@@ -741,6 +737,23 @@ class GrailsPublishGradlePluginTest extends Specification {
                     subproject.configurations.getByName('grailsPublishStagedElements').canBeConsumed &&
                     ['uploadPublications', 'releasePublications', 'dropPublications', 'publicationStatus'].every { subproject.tasks.names.contains(it) }
         }
+    }
+
+    def 'install is a shortcut for publishToMavenLocal, added only when it is asked for'() {
+        given:
+        def project = ProjectBuilder.builder().withName('test-project').build()
+        project.version = '1.0.0-SNAPSHOT'
+        project.plugins.apply('java')
+        project.plugins.apply('org.apache.grails.gradle.grails-publish')
+
+        expect: 'no task of that name until it is asked for, so a build can define its own'
+        !project.tasks.names.contains('install')
+
+        when:
+        def install = project.tasks.findByName('install')
+
+        then:
+        install.taskDependencies.getDependencies(install)*.name == ['publishToMavenLocal']
     }
 
     def 'signing is disabled by grailsPublishSign set to #description'() {

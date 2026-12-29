@@ -26,6 +26,13 @@ import org.apache.maven.artifact.repository.metadata.io.xpp3.MetadataXpp3Writer
 import org.gradle.api.logging.Logger
 import org.gradle.api.logging.Logging
 
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.ThreadFactory
+
 /**
  * Publishing a version must not lose the versions already in the repository: the {@code maven-metadata.xml} of an
  * artifact lists every version. The staged file only knows the version of this build, so it is merged with the one
@@ -44,30 +51,46 @@ class MavenMetadataMerger {
      *
      * @return the files to upload: the given ones, with the merged metadata in place of the staged
      */
-    static List<StagedFile> merge(List<StagedFile> files, RepositoryAccess repository) {
+    static List<StagedFile> merge(List<StagedFile> files, RepositoryAccess repository, int parallelism = 1) {
         List<StagedFile> result = []
-        Map<String, byte[]> merged = [:]
-        for (StagedFile file : files) {
-            if (file.name != StagedFile.METADATA_FILE) {
-                continue
+        Map<String, byte[]> merged = new ConcurrentHashMap<>()
+        // one request per module: read several at a time, like the uploads
+        ExecutorService executor = Executors.newFixedThreadPool(Math.max(1, parallelism), { Runnable runnable ->
+            Thread thread = new Thread(runnable, 'grails-publish-metadata')
+            thread.daemon = true
+            thread
+        } as ThreadFactory)
+        try {
+            List<Future<?>> pending = files.findAll { it.name == StagedFile.METADATA_FILE }.collect { StagedFile file ->
+                executor.submit({
+                    Metadata staged = read(file.file != null ? file.file.bytes : file.content, file.path)
+                    if (staged.version) {
+                        // the metadata of a snapshot version
+                        return
+                    }
+                    byte[] existing = repository.read(file.path)
+                    if (existing == null) {
+                        return
+                    }
+                    Metadata remote
+                    try {
+                        remote = read(existing, file.path)
+                    } catch (Exception e) {
+                        LOG.warn('The {} in {} cannot be read and is replaced: {}', file.path, repository.describe(), e.message)
+                        return
+                    }
+                    merged[file.path] = write(mergeVersions(staged, remote))
+                } as Runnable)
             }
-            Metadata staged = read(file.file != null ? file.file.bytes : file.content, file.path)
-            if (staged.version) {
-                // the metadata of a snapshot version
-                continue
+            for (Future<?> future : pending) {
+                try {
+                    future.get()
+                } catch (ExecutionException e) {
+                    throw e.cause
+                }
             }
-            byte[] existing = repository.read(file.path)
-            if (existing == null) {
-                continue
-            }
-            Metadata remote
-            try {
-                remote = read(existing, file.path)
-            } catch (Exception e) {
-                LOG.warn('The {} in {} cannot be read and is replaced: {}', file.path, repository.describe(), e.message)
-                continue
-            }
-            merged[file.path] = write(mergeVersions(staged, remote))
+        } finally {
+            executor.shutdownNow()
         }
         for (StagedFile file : files) {
             String metadataPath = file.checksumExtension ? file.path.substring(0, file.path.length() - file.checksumExtension.length() - 1) : file.path

@@ -1621,6 +1621,40 @@ publishing {
         !result.output.contains(":testClasses")
     }
 
+    def "a build that defines its own install task after applying the plugin keeps it"() {
+        given:
+        File mavenLocal = File.createTempDir("own-install")
+        toCleanup << mavenLocal
+        GradleRunner runner = setupTestResourceProject('other-artifacts', 'simple-project')
+        runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
+        new File(runner.projectDir, 'build.gradle') << """
+tasks.register('install') {
+    dependsOn(tasks.withType(PublishToMavenLocal))
+    doLast { println 'the install task of the build' }
+}
+"""
+
+        when:
+        def result = executeTask("install", ["-Dmaven.repo.local=${mavenLocal.absolutePath}".toString()], runner)
+
+        then:
+        result.output.contains('the install task of the build')
+        assertTaskSuccess("publishMavenPublicationToMavenLocal", result)
+    }
+
+    def "a publish type set on the root project is the one a subproject published on its own uploads with"() {
+        given:
+        GradleRunner runner = setupTestResourceProject('other-artifacts', 'properties-from-parent-project')
+        runner = addEnvironmentVariable("SET_PUBLISH_TYPE_ON_PARENT", "true", runner)
+
+        when: 'the subproject is published without the Nexus snapshot repository being configured'
+        def result = runner.withArguments(":subproject:publish", "--stacktrace").forwardOutput().buildAndFail()
+
+        then: 'the upload agrees with what the project logged: it wants the Nexus snapshot repository, not a Maven one'
+        result.output.contains("NEXUS_PUBLISH needs NEXUS_PUBLISH_SNAPSHOT_URL")
+        !result.output.contains("MAVEN_PUBLISH needs")
+    }
+
     def "a task depending on every jar of the project does not compile the tests"() {
         given:
         GradleRunner runner = setupTestResourceProject('other-artifacts', 'simple-project')

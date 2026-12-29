@@ -24,6 +24,7 @@ import groovy.namespace.QName
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 import org.apache.grails.gradle.publish.internal.PluginMarkerPomAction
+import org.codehaus.groovy.runtime.InvokerHelper
 import org.apache.grails.gradle.publish.tasks.AbstractRemotePublishTask
 import org.apache.grails.gradle.publish.tasks.PrepareStagingDirectory
 import org.apache.grails.gradle.publish.tasks.UploadPublications
@@ -427,9 +428,15 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
                 signing.sign(project.extensions.getByType(PublishingExtension).publications)
             }
 
+            // Evaluated when a sign task runs: by then the build may have chosen its own way of signing
+            final Provider<Boolean> canSign = project.provider {
+                Closure<Boolean> set = { String name -> project.hasProperty(name) && project.property(name) as boolean }
+                project.extensions.getByType(SigningExtension).signatories.getClass().simpleName.startsWith('InMemory') ||
+                        set('signing.keyId') || set('signing.gnupg.keyName')
+            }
             project.tasks.withType(Sign).configureEach { Sign task ->
                 task.doFirst {
-                    if (!signingKeyId && !inMemorySigning && !signingDisabled) {
+                    if (!signingDisabled && !canSign.get()) {
                         throw new InvalidUserDataException('A signing key is required to sign a release. Set SIGNING_KEY to the id of the key ' +
                                 '(with SIGNING_KEYRING, or for the local gpg command), or SIGNING_SECRET_KEY to an armored private key. ' +
                                 'Set GRAILS_PUBLISH_SIGN=false to publish the release unsigned, or GRAILS_PUBLISH_RELEASE=false to publish a snapshot.')
@@ -479,6 +486,15 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             task.description = 'Stages the publications of this project in the build, ready to be uploaded by the uploadPublications task of the root project.'
             task.dependsOn(stageAllTaskName)
         }
+        // Whether the project is published is read when the tasks run: a project that is not has nothing published,
+        // staged, signed or installed, whichever publications it or other plugins declare
+        final Provider<Boolean> projectPublished = extension.enabled
+        project.tasks.withType(AbstractPublishToMaven).configureEach { AbstractPublishToMaven task ->
+            task.onlyIf('the project is published (grailsPublish.enabled)') { projectPublished.get() }
+        }
+        project.tasks.withType(Sign).configureEach { Sign task ->
+            task.onlyIf('the project is published (grailsPublish.enabled)') { projectPublished.get() }
+        }
         if (sharedStagingDirectory == null) {
             // the directory only ever holds what the current build staged; a shared directory is managed by its owner
             TaskProvider<PrepareStagingDirectory> prepareStaging = project.tasks.register(PREPARE_STAGING_TASK, PrepareStagingDirectory) { PrepareStagingDirectory task ->
@@ -491,6 +507,8 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
                     task.dependsOn(prepareStaging)
                 }
             }
+            // also when there is nothing to stage, so that what an earlier build staged is not uploaded again
+            stage.configure { Task task -> task.dependsOn(prepareStaging) }
         }
         if (project.parent == null) {
             // the root project uploads what it staged itself directly
@@ -518,7 +536,11 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
                             'every project is uploaded on its own, as a release of its own. Apply that plugin in the root project to upload them together.')
                 }
             } else {
-                project.rootProject.pluginManager.apply(GrailsPublishRootPlugin)
+                // By id first: a build that loads the plugin in more than one class loader (subprojects with their own
+                // buildscript classpath) has another class of the root plugin applied already
+                if (!project.rootProject.pluginManager.hasPlugin(GrailsPublishRootPlugin.PLUGIN_ID)) {
+                    project.rootProject.pluginManager.apply(GrailsPublishRootPlugin)
+                }
             }
             // the project can also be published on its own: `:core:publish` uploads this project only
             TaskProvider<UploadPublications> uploadProject = GrailsPublishRootPlugin.registerRemoteTasks(project, project.toString(), !isolated) { UploadPublications task ->
@@ -540,7 +562,7 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
 
             if (!extension.enabled.get()) {
                 // no publication is created, so there is nothing to stage, sign, upload or install
-                LOG.lifecycle('Project {} is not published: grailsPublish.enabled is false', project.path)
+                LOG.info('Project {} is not published: grailsPublish.enabled is false', project.path)
                 return
             }
             if (versionAssumedFrom != null) {
@@ -1022,10 +1044,17 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         }
     }
 
+    /**
+     * `install` is a shortcut for `publishToMavenLocal`. It is added by a rule, when it is asked for and the build has
+     * no task of that name, so a build that defines its own `install` task, before or after applying the plugin, keeps
+     * it.
+     */
     protected void addInstallTaskAliases(Project project) {
         final TaskContainer taskContainer = project.tasks
-        if (!taskContainer.names.contains('install')) {
-            taskContainer.register('install') { Task task ->
+        taskContainer.addRule('Pattern: install: Publishes to the local Maven repository (publishToMavenLocal).') { String name ->
+            if (name == 'install' && !taskContainer.names.contains('install')) {
+                // created, not registered: a rule answers a request for the task, which is wanted now
+                Task task = taskContainer.create('install')
                 task.dependsOn(taskContainer.named('publishToMavenLocal'))
                 task.setGroup('publishing')
             }
@@ -1107,8 +1136,9 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
      * publishes differently from the others still logs its own message, once.
      */
     private void lifecycleOncePerBuild(Project project, String message) {
-        MessageLog log = project.gradle.sharedServices.registerIfAbsent(MESSAGE_LOG_SERVICE, MessageLog) { }.get()
-        if (log.firstTime(message)) {
+        // Called by name: the service may have been registered with this class from another class loader
+        Object log = project.gradle.sharedServices.registerIfAbsent(MESSAGE_LOG_SERVICE, MessageLog) { }.get()
+        if (InvokerHelper.invokeMethod(log, 'firstTime', message)) {
             LOG.lifecycle(message)
         }
     }
@@ -1386,6 +1416,15 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         }
 
         final TaskContainer tasks = project.tasks
+        // Read when the tasks run: a project that is not published does not build its documentation and sources jars
+        // for publishing, and is not held to what publishing requires
+        final Provider<Boolean> published = project.extensions.getByType(GrailsPublishExtension).enabled
+        ['javadocJar', 'sourcesJar'].each { String name ->
+            tasks.named(name).configure { Task task ->
+                task.onlyIf('the project is published (grailsPublish.enabled)') { published.get() }
+            }
+        }
+
         tasks.named('javadoc').configure {
             if (tasks.names.contains('groovydoc')) {
                 LOG.info('Configuring javadocJar task for project {} to include groovydoc', project.name)
@@ -1456,13 +1495,26 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
 
             // don't only include main, but any source set — except source sets that are
             // published separately by an additional publication with their own sources jar
+            // Collected when the jar is built, not when this task happens to be configured: an eager
+            // `tasks.withType(Jar) { }` earlier in a build script must not miss source sets or additional
+            // publications declared after it.
             GrailsPublishExtension gpe = project.extensions.getByType(GrailsPublishExtension)
-            Set<String> additionalPublicationSourceSets = gpe.additionalPublications
-                    .collect { it.sourceSetName.get() } as Set<String>
-            Collection<SourceSet> publishedSourceSets = sourceSets.matching { SourceSet sourceSet ->
-                !(sourceSet.name in additionalPublicationSourceSets)
+            // The source directories of the source sets an additional publication publishes with its own sources jar,
+            // read when the jar is built
+            Provider<Set<File>> separatelyPublished = project.provider {
+                Set<String> names = gpe.additionalPublications.collect { it.sourceSetName.get() } as Set<String>
+                sourceSets.matching { SourceSet sourceSet -> sourceSet.name in names }
+                        .collectMany { SourceSet sourceSet -> sourceSet.allSource.srcDirs } as Set<File>
             }
-            jar.from publishedSourceSets.collect { it.allSource }
+            // Every source set, also one declared later. The source directory sets themselves are added: the main one
+            // is there already (withSourcesJar), and the jar takes a tree it is given twice once.
+            sourceSets.all { SourceSet sourceSet ->
+                jar.from(sourceSet.allSource)
+            }
+            jar.exclude { FileTreeElement element ->
+                java.nio.file.Path file = element.file.toPath()
+                separatelyPublished.get().any { File directory -> file.startsWith(directory.toPath()) }
+            }
         }
 
         project.tasks.register('testSourcesJar', Jar).configure { Jar jar ->
@@ -1470,7 +1522,7 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             Provider<Boolean> publishTestSources = project.extensions.getByType(GrailsPublishExtension).publishTestSources
             // (A check for the jar having nothing to package used to follow; it never held, since the source of a jar
             // always includes its manifest, and the publication carries the jar whenever the test sources are published.)
-            jar.onlyIf('the test sources are published (grailsPublish.publishTestSources)') { publishTestSources.get() }
+            jar.onlyIf('the test sources are published (grailsPublish.publishTestSources)') { published.get() && publishTestSources.get() }
             configureReproducibleJar(jar)
             SourceSetContainer sourceSets = GrailsPublishGradlePlugin.findSourceSets(project)
             def testSourceSet = sourceSets.named('test').get()
@@ -1498,10 +1550,15 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
 //            throw new RuntimeException("Cannot apply Grails Publish Plugin. Project ${project.name} does not have anything to publish.")
 //        }
 
-        registerValidationTask(project, 'grailsPublishValidation') {
-            Task groovyDocTask = project.tasks.findByName('groovydoc')
-            if (groovyDocTask) {
-                if (!groovyDocTask.enabled) {
+        registerValidationTask(project, 'grailsPublishValidation') { Task task ->
+            // checked when the project is published, not whenever the build is configured
+            Provider<Boolean> groovydocDisabled = project.provider {
+                Task groovyDocTask = project.tasks.findByName('groovydoc')
+                groovyDocTask != null && !groovyDocTask.enabled
+            }
+            task.onlyIf('the project is published (grailsPublish.enabled)') { published.get() }
+            task.doLast {
+                if (groovydocDisabled.get()) {
                     throw new InvalidUserDataException('Groovydoc task is disabled. Please enable it to ensure javadoc can be published correctly with the Grails Publish Plugin.')
                 }
             }
