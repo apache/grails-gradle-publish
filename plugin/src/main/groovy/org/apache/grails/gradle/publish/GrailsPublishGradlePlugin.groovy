@@ -382,7 +382,10 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
 
             // Gradle uploads the md5, sha1, sha256 and sha512 checksums of every file, signatures included. Maven Central
             // only requires md5 and sha1, so a build can opt out of the other two, which are 40% of its uploads.
-            final Object nexusPublishSha2Checksums = findProjectProperty(project, 'nexusPublishSha2Checksums') ?: System.getenv('NEXUS_PUBLISH_SHA2_CHECKSUMS')
+            // Not the Elvis operator: a property set to the Boolean false must not fall through to the environment
+            // variable. The setting applies to the whole build, so a value inherited from a parent project is expected.
+            final Object sha2ChecksumsProperty = findProjectProperty(project, 'nexusPublishSha2Checksums', true)
+            final Object nexusPublishSha2Checksums = sha2ChecksumsProperty != null ? sha2ChecksumsProperty : System.getenv('NEXUS_PUBLISH_SHA2_CHECKSUMS')
             if (nexusPublishSha2Checksums != null && nexusPublishSha2Checksums.toString().trim().equalsIgnoreCase('false')) {
                 LOG.info('The sha256 and sha512 checksums are not published for project {}', project.name)
                 System.setProperty('org.gradle.internal.publish.checksums.insecure', true as String)
