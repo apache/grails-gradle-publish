@@ -196,6 +196,10 @@ class GrailsPublishGradlePluginTest extends Specification {
 
         then:
         project.tasks.names.toList() == [
+                'assemble',
+                'build',
+                'check',
+                'clean',
                 'dropPublications',
                 'prepareGrailsStaging',
                 'publicationStatus',
@@ -793,7 +797,8 @@ class GrailsPublishGradlePluginTest extends Specification {
 
     private static Set<String> mustRunAfter(Project project, String taskName) {
         def task = project.tasks.getByName(taskName)
-        task.mustRunAfter.getDependencies(task)*.name as Set<String>
+        // every publish task also runs after the sign tasks, whether or not anything is signed; not what is tested here
+        task.mustRunAfter.getDependencies(task).findAll { !(it instanceof org.gradle.plugins.signing.Sign) }*.name as Set<String>
     }
 
     private static void configurePublishing(Project project) {

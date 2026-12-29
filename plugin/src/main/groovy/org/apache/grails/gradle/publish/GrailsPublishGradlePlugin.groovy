@@ -114,6 +114,7 @@ import javax.inject.Inject
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.nio.file.Path
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
@@ -283,19 +284,51 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
     }
 
     /**
-     * A project that has no version when the plugin is applied is set up as a release or a snapshot from the
-     * `projectVersion` property. That is expected when the project sets its version after applying the plugin, as a
-     * build script with the plugin in its `plugins` block does, or a project whose root project applies the plugin in
-     * a `subprojects` block. So the version is checked once the project is evaluated, and the project is reported only
-     * if it still has none, or if its version is a release where `projectVersion` is a snapshot, or the other way round.
+     * Whether the project is published as a release: what the environment variable says if it is set, else whether
+     * the version of the project, as it is when this is asked, is not a snapshot. A project without a version is
+     * judged by the `projectVersion` property.
      */
-    private static void checkAssumedVersion(Project project, String assumedVersion) {
-        final boolean assumedSnapshot = assumedVersion.endsWith('SNAPSHOT')
-        if (project.version == Project.DEFAULT_VERSION) {
-            LOG.warn('Project {} does not have a version defined. Using the gradle property `projectVersion` to assume version is {}.', project.name, assumedVersion)
-        } else if (project.version.toString().endsWith('SNAPSHOT') != assumedSnapshot) {
-            LOG.warn('Project {} has the version {}, but is published as a {}: it had no version when the Grails Publish plugin was applied, so the plugin used the gradle property `projectVersion`, {}.',
-                    project.name, project.version, assumedSnapshot ? 'snapshot' : 'release', assumedVersion)
+    @PackageScope
+    boolean isRelease(Project project, String releaseVariable) {
+        if (releaseVariable != null) {
+            return Boolean.parseBoolean(releaseVariable)
+        }
+        String version = project.version == Project.DEFAULT_VERSION ?
+                (findProjectProperty(project, 'projectVersion', true) ?: Project.DEFAULT_VERSION) : project.version
+        if (version == Project.DEFAULT_VERSION) {
+            throw new InvalidUserDataException("Project ${project.name} has an unspecified version (neither `version` or the property `projectVersion` is defined). Release state cannot be determined.")
+        }
+        !version.endsWith('SNAPSHOT')
+    }
+
+    /**
+     * Once the project is evaluated its version is final. One that still has none is published as `unspecified`, and
+     * judged a release or a snapshot by the `projectVersion` property, which is reported; with neither, the build
+     * fails.
+     */
+    private void checkVersion(Project project) {
+        if (project.version != Project.DEFAULT_VERSION) {
+            return
+        }
+        Object projectVersion = findProjectProperty(project, 'projectVersion', true)
+        if (projectVersion == null) {
+            throw new InvalidUserDataException("Project ${project.name} has an unspecified version (neither `version` or the property `projectVersion` is defined). Release state cannot be determined.")
+        }
+        LOG.warn('Project {} does not have a version defined. Using the gradle property `projectVersion` to assume version is {}.', project.name, projectVersion)
+    }
+
+    /** With --info, how the project is published */
+    private void describePublishing(Project project, boolean release) {
+        LOG.info('Project {} will be a {}.', project.name, release ? 'release' : 'snapshot')
+        Object configured = findProjectProperty(project, release ? RELEASE_PUBLISH_TYPE_PROPERTY : SNAPSHOT_PUBLISH_TYPE_PROPERTY)
+        PublishType publishType = configured != null ? PublishType.valueOf(configured as String) :
+                (release ? PublishType.NEXUS_PUBLISH : PublishType.MAVEN_PUBLISH)
+        LOG.info('Project {} publishes with {}', project.name, publishType)
+        if (publishType == PublishType.MAVEN_PUBLISH) {
+            LOG.info('Maven Publish is enabled for project {}', project.name)
+        }
+        if (publishType == PublishType.NEXUS_PUBLISH) {
+            LOG.info('Nexus Publish is enabled for project {}', project.name)
         }
     }
 
@@ -315,52 +348,13 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         extension.pluginDescriptor.convention(defaultPluginDescriptor(project))
         final ExtraPropertiesExtension extraPropertiesExtension = project.extensions.findByType(ExtraPropertiesExtension)
 
-        final Object snapshotPublishTypeProperty = findProjectProperty(project, SNAPSHOT_PUBLISH_TYPE_PROPERTY)
-        final Object releasePublishTypeProperty = findProjectProperty(project, RELEASE_PUBLISH_TYPE_PROPERTY)
-        PublishType snapshotPublishType = snapshotPublishTypeProperty != null ? PublishType.valueOf(snapshotPublishTypeProperty as String) : PublishType.MAVEN_PUBLISH
-        PublishType releasePublishType = releasePublishTypeProperty != null ? PublishType.valueOf(releasePublishTypeProperty as String) : PublishType.NEXUS_PUBLISH
-
-        boolean isSnapshot, isRelease
-        // the version the release state was assumed from, if the project had none yet
-        String assumedVersion = null
-        final String releaseVariable = environmentVariable(project, ENVIRONMENT_VARIABLE_BASED_RELEASE)
-        if (releaseVariable != null) {
-            // Detect release state based on environment variables instead of versions
-            isRelease = Boolean.parseBoolean(releaseVariable)
-            isSnapshot = !isRelease
-
+        // Whether the project is published as a release is not decided here but read when a task needs it: from the
+        // environment variable if it is set, else from the version the project has by then. A project is free to set
+        // its version after applying the plugin.
+        final Provider<String> releaseVariable = project.providers.environmentVariable(ENVIRONMENT_VARIABLE_BASED_RELEASE)
+        final Provider<Boolean> release = project.provider { isRelease(project, releaseVariable.orNull) }
+        if (releaseVariable.present) {
             lifecycleOncePerBuild(project, "Environment Variable `${ENVIRONMENT_VARIABLE_BASED_RELEASE}` detected - using variable instead of project version.")
-        } else {
-            String detectedVersion = (project.version == Project.DEFAULT_VERSION ? (findProjectProperty(project, 'projectVersion', true) ?: Project.DEFAULT_VERSION) : project.version) as String
-            if (detectedVersion == Project.DEFAULT_VERSION) {
-                throw new InvalidUserDataException("Project ${project.name} has an unspecified version (neither `version` or the property `projectVersion` is defined). Release state cannot be determined.")
-            }
-            LOG.info('Version {} detected for project {}', detectedVersion, project.name)
-
-            isSnapshot = detectedVersion.endsWith('SNAPSHOT')
-            isRelease = !isSnapshot
-
-            if (project.version == Project.DEFAULT_VERSION) {
-                assumedVersion = detectedVersion
-            }
-        }
-
-        if (isSnapshot) {
-            LOG.info('Project {} will be a snapshot.', project.name)
-        }
-        if (isRelease) {
-            LOG.info('Project {} will be a release.', project.name)
-        }
-
-        PublishType publishType = isRelease ? releasePublishType : snapshotPublishType
-        LOG.info('Project {} publishes with {}', project.name, publishType)
-        boolean useMavenPublish = publishType == PublishType.MAVEN_PUBLISH
-        if (useMavenPublish) {
-            LOG.info('Maven Publish is enabled for project {}', project.name)
-        }
-        boolean useNexusPublish = publishType == PublishType.NEXUS_PUBLISH
-        if (useNexusPublish) {
-            LOG.info('Nexus Publish is enabled for project {}', project.name)
         }
 
         // Required for the pom always
@@ -370,86 +364,83 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
 
         // How a release is signed. Signing in process is preferred: it needs no gpg installation and starts no
         // process per file. The gpg command remains for keys that cannot be exported, such as those on a hardware token.
-        // not the Elvis operator: a property set to the Boolean false must not fall through to the environment variable
-        final Object signPropertyValue = findProjectProperty(project, SIGN_PROPERTY)
-        final Object signProperty = signPropertyValue != null ? signPropertyValue : environmentVariable(project, SIGN_VARIABLE)
-        final boolean signingDisabled = signProperty != null && signProperty.toString().trim().equalsIgnoreCase('false')
+        // Gradle's signing extension takes the key as plain values, so the key is read here; whether anything is
+        // signed at all is decided when the sign tasks run.
+        final Provider<Boolean> signingEnabled = project.provider {
+            // not the Elvis operator: a property set to the Boolean false must not fall through to the environment variable
+            Object property = findProjectProperty(project, SIGN_PROPERTY)
+            Object value = property != null ? property : environmentVariable(project, SIGN_VARIABLE)
+            !(value != null && value.toString().trim().equalsIgnoreCase('false'))
+        }
         final String signingKeyId = findProjectProperty(project, 'signing.keyId') ?: environmentVariable(project, 'SIGNING_KEY')
         final String signingSecretKey = findProjectProperty(project, SIGNING_SECRET_KEY_PROPERTY) ?: environmentVariable(project, SIGNING_SECRET_KEY_VARIABLE)
         final String signingPassphrase = findProjectProperty(project, 'signing.password') ?: environmentVariable(project, 'SIGNING_PASSPHRASE')
         final String secringFile = findProjectProperty(project, 'signing.secretKeyRingFile') ?: environmentVariable(project, 'SIGNING_KEYRING')
         final boolean inMemorySigning = signingSecretKey
         final boolean localSigning = !inMemorySigning && !secringFile
-        if (isRelease && signingDisabled) {
-            lifecycleOncePerBuild(project, "Signing is disabled (${SIGN_VARIABLE}=false): the release is published unsigned.")
-        } else if (isRelease) {
-            lifecycleOncePerBuild(project, 'Signing is enabled due to release configuration.')
-            if (inMemorySigning) {
-                lifecycleOncePerBuild(project, "A signing key (${SIGNING_SECRET_KEY_VARIABLE}) has been specified. Using java to sign.")
-            } else if (localSigning) {
+        String howSigned
+        if (inMemorySigning) {
+            howSigned = "A signing key (${SIGNING_SECRET_KEY_VARIABLE}) has been specified. Using java to sign."
+        } else if (localSigning) {
+            howSigned = 'No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.'
+            if (signingKeyId) {
                 extraPropertiesExtension.set('signing.keyId', signingKeyId)
-                lifecycleOncePerBuild(project, 'No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.')
                 extraPropertiesExtension.set('signing.gnupg.keyName', signingKeyId)
-            } else {
+            }
+        } else {
+            howSigned = 'Keyring file has been specified. Using java to sign.'
+            if (signingKeyId) {
                 extraPropertiesExtension.set('signing.keyId', signingKeyId)
-                lifecycleOncePerBuild(project, 'Keyring file has been specified. Using java to sign.')
-                extraPropertiesExtension.set('signing.secretKeyRingFile', secringFile)
-                // Gradle requires the password property to exist; a key without a passphrase has an empty one
-                extraPropertiesExtension.set('signing.password', signingPassphrase ?: '')
+            }
+            extraPropertiesExtension.set('signing.secretKeyRingFile', secringFile)
+            // Gradle requires the password property to exist; a key without a passphrase has an empty one
+            extraPropertiesExtension.set('signing.password', signingPassphrase ?: '')
+        }
+        final String signingMessage = howSigned
+
+        if (project.pluginManager.hasPlugin(SIGNING_PLUGIN_ID)) {
+            LOG.debug('Signing Plugin already applied to project {}', project.name)
+        } else {
+            projectPluginManager.apply(SigningPlugin)
+        }
+        project.extensions.configure(SigningExtension) { SigningExtension signing ->
+            // read when a sign task is about to run
+            signing.setRequired({ release.get() && signingEnabled.get() } as Callable<Boolean>)
+            // A build that chose how to sign before applying this plugin (signing { useGpgCmd() } and the like) is
+            // left alone, and one that chooses afterwards replaces what is set up here.
+            boolean buildConfigured = signing.signatories.getClass() != PgpSignatoryProvider
+            if (buildConfigured) {
+                LOG.info('The signing configuration of {} is left as the build set it up', project)
+            } else if (inMemorySigning) {
+                signing.useInMemoryPgpKeys(signingKeyId ?: null, signingSecretKey, signingPassphrase ?: '')
+            } else if (localSigning) {
+                signing.useGpgCmd()
             }
         }
 
-        if (isRelease || useNexusPublish) {
-            if (project.pluginManager.hasPlugin(SIGNING_PLUGIN_ID)) {
-                LOG.debug('Signing Plugin already applied to project {}', project.name)
-            } else {
-                projectPluginManager.apply(SigningPlugin)
-            }
-
-            project.tasks.withType(Sign).configureEach { Sign task ->
-                task.onlyIf { isRelease && !signingDisabled }
+        // Evaluated when a sign task runs: by then the build may have chosen its own way of signing
+        final Provider<Boolean> canSign = project.provider {
+            Closure<Boolean> set = { String name -> project.hasProperty(name) && project.property(name) as boolean }
+            project.extensions.getByType(SigningExtension).signatories.getClass().simpleName.startsWith('InMemory') ||
+                    set('signing.keyId') || set('signing.gnupg.keyName')
+        }
+        project.tasks.withType(Sign).configureEach { Sign task ->
+            // only a release is signed: decided when the task is about to run, from the version the project has then
+            task.onlyIf('the project is published as a signed release') { release.get() && signingEnabled.get() }
+            task.doFirst {
+                if (!canSign.get()) {
+                    throw new InvalidUserDataException('A signing key is required to sign a release. Set SIGNING_KEY to the id of the key ' +
+                            '(with SIGNING_KEYRING, or for the local gpg command), or SIGNING_SECRET_KEY to an armored private key. ' +
+                            'Set GRAILS_PUBLISH_SIGN=false to publish the release unsigned, or GRAILS_PUBLISH_RELEASE=false to publish a snapshot.')
+                }
             }
         }
-
-        if (isRelease) {
-            project.extensions.configure(SigningExtension) { SigningExtension signing ->
-                signing.required = !signingDisabled
-                // A build that chose how to sign before applying this plugin (signing { useGpgCmd() } and the like) is
-                // left alone, and one that chooses afterwards replaces what is set up here.
-                boolean buildConfigured = signing.signatories.getClass() != PgpSignatoryProvider
-                if (buildConfigured || signingDisabled) {
-                    LOG.info('The signing configuration of {} is left as the build set it up', project)
-                } else if (inMemorySigning) {
-                    signing.useInMemoryPgpKeys(signingKeyId ?: null, signingSecretKey, signingPassphrase ?: '')
-                } else if (localSigning) {
-                    signing.useGpgCmd()
-                }
-                // a live collection: every publication is signed, whenever it is added
-                signing.sign(project.extensions.getByType(PublishingExtension).publications)
-            }
-
-            // Evaluated when a sign task runs: by then the build may have chosen its own way of signing
-            final Provider<Boolean> canSign = project.provider {
-                Closure<Boolean> set = { String name -> project.hasProperty(name) && project.property(name) as boolean }
-                project.extensions.getByType(SigningExtension).signatories.getClass().simpleName.startsWith('InMemory') ||
-                        set('signing.keyId') || set('signing.gnupg.keyName')
-            }
-            project.tasks.withType(Sign).configureEach { Sign task ->
-                task.doFirst {
-                    if (!signingDisabled && !canSign.get()) {
-                        throw new InvalidUserDataException('A signing key is required to sign a release. Set SIGNING_KEY to the id of the key ' +
-                                '(with SIGNING_KEYRING, or for the local gpg command), or SIGNING_SECRET_KEY to an armored private key. ' +
-                                'Set GRAILS_PUBLISH_SIGN=false to publish the release unsigned, or GRAILS_PUBLISH_RELEASE=false to publish a snapshot.')
-                    }
-                }
-            }
-            // When publications share an artifact, their sign tasks write the same signature file, and Gradle rejects a
-            // publish task reading another publication's signature without an ordering, see
-            // https://github.com/gradle/gradle/issues/26091. The plugin's own publications no longer share artifacts,
-            // but a build can still add one to several publications. This only orders the tasks and adds no work.
-            project.tasks.withType(AbstractPublishToMaven).configureEach { AbstractPublishToMaven task ->
-                task.mustRunAfter(project.tasks.withType(Sign))
-            }
+        // When publications share an artifact, their sign tasks write the same signature file, and Gradle rejects a
+        // publish task reading another publication's signature without an ordering, see
+        // https://github.com/gradle/gradle/issues/26091. The plugin's own publications no longer share artifacts,
+        // but a build can still add one to several publications. This only orders the tasks and adds no work.
+        project.tasks.withType(AbstractPublishToMaven).configureEach { AbstractPublishToMaven task ->
+            task.mustRunAfter(project.tasks.withType(Sign))
         }
 
         // Whatever the order the plugins are applied in, a Java project gets its sources and javadoc jars
@@ -556,7 +547,6 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             }
         }
 
-        final String versionAssumedFrom = assumedVersion
         project.afterEvaluate {
             final ExtensionContainer extensionContainer = project.extensions
 
@@ -565,8 +555,21 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
                 LOG.info('Project {} is not published: grailsPublish.enabled is false', project.path)
                 return
             }
-            if (versionAssumedFrom != null) {
-                checkAssumedVersion(project, versionAssumedFrom)
+            if (!releaseVariable.present) {
+                checkVersion(project)
+            }
+            // The version of the project is final now. Whether it is a release decides one thing that Gradle does not let
+            // a plugin leave for later: the publications are only wired to the sign tasks for a release, since that
+            // wiring makes Gradle read the components of the publications, which a snapshot build may still change.
+            final boolean signedRelease = release.get()
+            if (LOG.infoEnabled) {
+                describePublishing(project, signedRelease)
+            }
+            if (signedRelease && !signingEnabled.get()) {
+                lifecycleOncePerBuild(project, "Signing is disabled (${SIGN_VARIABLE}=false): the release is published unsigned.")
+            } else if (signedRelease) {
+                lifecycleOncePerBuild(project, 'Signing is enabled due to release configuration.')
+                lifecycleOncePerBuild(project, signingMessage)
             }
             validateProjectPublishable(project as Project)
 
@@ -652,6 +655,11 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
                                 [additional.compileClasspathName.get(), additional.runtimeClasspathName.get()])
                     }
                 }
+            }
+
+            if (signedRelease) {
+                // a live collection: every publication is signed, also one added later (a plugin marker)
+                extensionContainer.getByType(SigningExtension).sign(project.extensions.getByType(PublishingExtension).publications)
             }
 
             // reaching into the root project is not possible with Isolated Projects; such builds collect the tasks in their root project
