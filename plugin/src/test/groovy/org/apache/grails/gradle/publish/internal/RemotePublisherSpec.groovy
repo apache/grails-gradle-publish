@@ -1255,6 +1255,39 @@ class RemotePublisherSpec extends Specification {
         e.message.contains('org.example:web:1.0.0')
     }
 
+    def 'an upload that fails before it has a record of its own discards the record of an earlier staged release too'() {
+        given: 'the record of a release that was staged and is waiting'
+        new PublishState(type: PublishState.NEXUS, id: REPOSITORY_ID, url: server.httpUrl('/service/local/'), phase: PublishState.UPLOADED)
+                .write(work.resolve('publish-state.json'))
+
+        when: 'the next upload fails at once, as nothing is staged'
+        publish(configuration()) { it.upload([staged.toFile()]) }
+
+        then:
+        InvalidUserDataException failed = thrown()
+        failed.message.contains('Nothing is staged for upload')
+        !Files.exists(work.resolve('publish-state.json'))
+
+        when: 'a release is asked for in the same build (--continue)'
+        publish(configuration()) { it.release() }
+
+        then: 'the earlier release is not touched'
+        InvalidUserDataException e = thrown()
+        e.message.contains('this build has no record of one')
+    }
+
+    def 'an upload of nothing is no error when the only projects are not published'() {
+        given: 'what a project with grailsPublish.enabled = false leaves in its staging directory'
+        Files.createDirectories(staged.toFile().toPath())
+        new File(staged.toFile(), '.grails-publish-not-published').text = ''
+
+        when:
+        publish(configuration()) { it.upload([staged.toFile()]) }
+
+        then:
+        noExceptionThrown()
+    }
+
     def 'nothing staged is an error that says what to run'() {
         when:
         publish(configuration()) { it.upload([staged.toFile()]) }
@@ -1331,7 +1364,8 @@ class RemotePublisherSpec extends Specification {
         where:
         url                                | message
         'http://repo.example.com/releases' | 'Refusing to publish to http://repo.example.com/releases over http'
-        'ftp://repo.example.com/releases'  | 'Refusing to publish to ftp://repo.example.com/releases over ftp'
+        'ftp://repo.example.com/releases'  | 'Other transports, such as ftp, are not supported'
+        's3://bucket/maven'                | 'Other transports, such as s3, are not supported'
     }
 
     def 'a repository given as a path is a directory, relative to the root project when it is not absolute'() {

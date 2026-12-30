@@ -114,7 +114,6 @@ import javax.inject.Inject
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.nio.file.Path
-import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
@@ -291,7 +290,8 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
     @PackageScope
     boolean isRelease(Project project, String releaseVariable) {
         if (releaseVariable != null) {
-            return Boolean.parseBoolean(releaseVariable)
+            // anything but `true`, a blank value included, is a snapshot
+            return Boolean.parseBoolean(releaseVariable.trim())
         }
         String version = project.version == Project.DEFAULT_VERSION ?
                 (findProjectProperty(project, 'projectVersion', true) ?: Project.DEFAULT_VERSION) : project.version
@@ -317,18 +317,63 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         LOG.warn('Project {} does not have a version defined. Using the gradle property `projectVersion` to assume version is {}.', project.name, projectVersion)
     }
 
-    /** With --info, how the project is published */
-    private void describePublishing(Project project, boolean release) {
-        LOG.info('Project {} will be a {}.', project.name, release ? 'release' : 'snapshot')
-        Object configured = findProjectProperty(project, release ? RELEASE_PUBLISH_TYPE_PROPERTY : SNAPSHOT_PUBLISH_TYPE_PROPERTY)
-        PublishType publishType = configured != null ? PublishType.valueOf(configured as String) :
-                (release ? PublishType.NEXUS_PUBLISH : PublishType.MAVEN_PUBLISH)
-        LOG.info('Project {} publishes with {}', project.name, publishType)
-        if (publishType == PublishType.MAVEN_PUBLISH) {
-            LOG.info('Maven Publish is enabled for project {}', project.name)
+    /**
+     * Sets up how a release is signed. Signing in process is preferred: it needs no gpg installation and starts no
+     * process per file. The gpg command remains for keys that cannot be exported, such as those on a hardware token.
+     * A build that chose how to sign itself (signing { useGpgCmd() } and the like), before or after applying this
+     * plugin, is left alone.
+     */
+    private void configureSigning(Project project, boolean enabled) {
+        final ExtraPropertiesExtension extraProperties = project.extensions.extraProperties
+        final String signingKeyId = findProjectProperty(project, 'signing.keyId') ?: environmentVariable(project, 'SIGNING_KEY')
+        final String signingSecretKey = findProjectProperty(project, SIGNING_SECRET_KEY_PROPERTY) ?: environmentVariable(project, SIGNING_SECRET_KEY_VARIABLE)
+        final String signingPassphrase = findProjectProperty(project, 'signing.password') ?: environmentVariable(project, 'SIGNING_PASSPHRASE')
+        final String secringFile = findProjectProperty(project, 'signing.secretKeyRingFile') ?: environmentVariable(project, 'SIGNING_KEYRING')
+        final boolean inMemorySigning = signingSecretKey
+        final boolean localSigning = !inMemorySigning && !secringFile
+        final SigningExtension signing = project.extensions.getByType(SigningExtension)
+        final boolean buildConfigured = signing.signatories.getClass() != PgpSignatoryProvider
+        boolean gpgKeyMissing = false
+        if (!enabled) {
+            lifecycleOncePerBuild(project, "Signing is disabled (${SIGN_VARIABLE}=false): the release is published unsigned.")
+        } else {
+            lifecycleOncePerBuild(project, 'Signing is enabled due to release configuration.')
+            if (buildConfigured) {
+                LOG.info('The signing configuration of {} is left as the build set it up', project)
+            } else if (inMemorySigning) {
+                lifecycleOncePerBuild(project, "A signing key (${SIGNING_SECRET_KEY_VARIABLE}) has been specified. Using java to sign.")
+                signing.useInMemoryPgpKeys(signingKeyId ?: null, signingSecretKey, signingPassphrase ?: '')
+            } else if (localSigning) {
+                lifecycleOncePerBuild(project, 'No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.')
+                if (signingKeyId) {
+                    extraProperties.set('signing.keyId', signingKeyId)
+                    extraProperties.set('signing.gnupg.keyName', signingKeyId)
+                }
+                // the plugin only falls back to the gpg command for a key that was named
+                gpgKeyMissing = !signingKeyId && !findProjectProperty(project, 'signing.gnupg.keyName')
+                signing.useGpgCmd()
+            } else {
+                lifecycleOncePerBuild(project, 'Keyring file has been specified. Using java to sign.')
+                if (signingKeyId) {
+                    extraProperties.set('signing.keyId', signingKeyId)
+                }
+                extraProperties.set('signing.secretKeyRingFile', secringFile)
+                // Gradle requires the password property to exist; a key without a passphrase has an empty one
+                extraProperties.set('signing.password', signingPassphrase ?: '')
+            }
         }
-        if (publishType == PublishType.NEXUS_PUBLISH) {
-            LOG.info('Nexus Publish is enabled for project {}', project.name)
+        signing.required = enabled
+        final boolean keyMissing = gpgKeyMissing
+        project.tasks.withType(Sign).configureEach { Sign task ->
+            task.onlyIf("signing is not disabled (${SIGN_VARIABLE})") { enabled }
+            task.doFirst { Task signTask ->
+                // asked when the task runs: by then the build may have chosen its own way of signing
+                if (keyMissing || ((Sign) signTask).signatory == null) {
+                    throw new InvalidUserDataException('A signing key is required to sign a release. Set SIGNING_KEY to the id of the key ' +
+                            '(with SIGNING_KEYRING, or for the local gpg command), or SIGNING_SECRET_KEY to an armored private key. ' +
+                            'Set GRAILS_PUBLISH_SIGN=false to publish the release unsigned, or GRAILS_PUBLISH_RELEASE=false to publish a snapshot.')
+                }
+            }
         }
     }
 
@@ -346,11 +391,11 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         GrailsPublishExtension extension = project.extensions.getByType(GrailsPublishExtension)
         extension.githubSlug.convention(project.provider { findProjectProperty(project, 'githubSlug', true) as String })
         extension.pluginDescriptor.convention(defaultPluginDescriptor(project))
-        final ExtraPropertiesExtension extraPropertiesExtension = project.extensions.findByType(ExtraPropertiesExtension)
 
         // Whether the project is published as a release is not decided here but read when a task needs it: from the
         // environment variable if it is set, else from the version the project has by then. A project is free to set
         // its version after applying the plugin.
+        // a variable that is set decides, also a blank one (not a release), here and for the upload tasks alike
         final Provider<String> releaseVariable = project.providers.environmentVariable(ENVIRONMENT_VARIABLE_BASED_RELEASE)
         final Provider<Boolean> release = project.provider { isRelease(project, releaseVariable.orNull) }
         if (releaseVariable.present) {
@@ -362,78 +407,18 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         projectPluginManager.apply(MavenPublishPlugin)
         orderPublishTasksSharingCoordinates(project)
 
-        // How a release is signed. Signing in process is preferred: it needs no gpg installation and starts no
-        // process per file. The gpg command remains for keys that cannot be exported, such as those on a hardware token.
-        // Gradle's signing extension takes the key as plain values, so the key is read here; whether anything is
-        // signed at all is decided when the sign tasks run.
+        // A release is signed. How is set up once the project is evaluated and known to be a release (see
+        // configureSigning): a snapshot build, and whatever it signs itself, is left alone.
         final Provider<Boolean> signingEnabled = project.provider {
             // not the Elvis operator: a property set to the Boolean false must not fall through to the environment variable
             Object property = findProjectProperty(project, SIGN_PROPERTY)
             Object value = property != null ? property : environmentVariable(project, SIGN_VARIABLE)
             !(value != null && value.toString().trim().equalsIgnoreCase('false'))
         }
-        final String signingKeyId = findProjectProperty(project, 'signing.keyId') ?: environmentVariable(project, 'SIGNING_KEY')
-        final String signingSecretKey = findProjectProperty(project, SIGNING_SECRET_KEY_PROPERTY) ?: environmentVariable(project, SIGNING_SECRET_KEY_VARIABLE)
-        final String signingPassphrase = findProjectProperty(project, 'signing.password') ?: environmentVariable(project, 'SIGNING_PASSPHRASE')
-        final String secringFile = findProjectProperty(project, 'signing.secretKeyRingFile') ?: environmentVariable(project, 'SIGNING_KEYRING')
-        final boolean inMemorySigning = signingSecretKey
-        final boolean localSigning = !inMemorySigning && !secringFile
-        String howSigned
-        if (inMemorySigning) {
-            howSigned = "A signing key (${SIGNING_SECRET_KEY_VARIABLE}) has been specified. Using java to sign."
-        } else if (localSigning) {
-            howSigned = 'No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.'
-            if (signingKeyId) {
-                extraPropertiesExtension.set('signing.keyId', signingKeyId)
-                extraPropertiesExtension.set('signing.gnupg.keyName', signingKeyId)
-            }
-        } else {
-            howSigned = 'Keyring file has been specified. Using java to sign.'
-            if (signingKeyId) {
-                extraPropertiesExtension.set('signing.keyId', signingKeyId)
-            }
-            extraPropertiesExtension.set('signing.secretKeyRingFile', secringFile)
-            // Gradle requires the password property to exist; a key without a passphrase has an empty one
-            extraPropertiesExtension.set('signing.password', signingPassphrase ?: '')
-        }
-        final String signingMessage = howSigned
-
         if (project.pluginManager.hasPlugin(SIGNING_PLUGIN_ID)) {
             LOG.debug('Signing Plugin already applied to project {}', project.name)
         } else {
             projectPluginManager.apply(SigningPlugin)
-        }
-        project.extensions.configure(SigningExtension) { SigningExtension signing ->
-            // read when a sign task is about to run
-            signing.setRequired({ release.get() && signingEnabled.get() } as Callable<Boolean>)
-            // A build that chose how to sign before applying this plugin (signing { useGpgCmd() } and the like) is
-            // left alone, and one that chooses afterwards replaces what is set up here.
-            boolean buildConfigured = signing.signatories.getClass() != PgpSignatoryProvider
-            if (buildConfigured) {
-                LOG.info('The signing configuration of {} is left as the build set it up', project)
-            } else if (inMemorySigning) {
-                signing.useInMemoryPgpKeys(signingKeyId ?: null, signingSecretKey, signingPassphrase ?: '')
-            } else if (localSigning) {
-                signing.useGpgCmd()
-            }
-        }
-
-        // Evaluated when a sign task runs: by then the build may have chosen its own way of signing
-        final Provider<Boolean> canSign = project.provider {
-            Closure<Boolean> set = { String name -> project.hasProperty(name) && project.property(name) as boolean }
-            project.extensions.getByType(SigningExtension).signatories.getClass().simpleName.startsWith('InMemory') ||
-                    set('signing.keyId') || set('signing.gnupg.keyName')
-        }
-        project.tasks.withType(Sign).configureEach { Sign task ->
-            // only a release is signed: decided when the task is about to run, from the version the project has then
-            task.onlyIf('the project is published as a signed release') { release.get() && signingEnabled.get() }
-            task.doFirst {
-                if (!canSign.get()) {
-                    throw new InvalidUserDataException('A signing key is required to sign a release. Set SIGNING_KEY to the id of the key ' +
-                            '(with SIGNING_KEYRING, or for the local gpg command), or SIGNING_SECRET_KEY to an armored private key. ' +
-                            'Set GRAILS_PUBLISH_SIGN=false to publish the release unsigned, or GRAILS_PUBLISH_RELEASE=false to publish a snapshot.')
-                }
-            }
         }
         // When publications share an artifact, their sign tasks write the same signature file, and Gradle rejects a
         // publish task reading another publication's signature without an ordering, see
@@ -443,11 +428,11 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             task.mustRunAfter(project.tasks.withType(Sign))
         }
 
-        // Whatever the order the plugins are applied in, a Java project gets its sources and javadoc jars
-        projectPluginManager.withPlugin('java') {
-            configureJavaProject(project)
-        }
         addInstallTaskAliases(project)
+        // registered as soon as the Java plugin is there; it checks when the project is published
+        projectPluginManager.withPlugin('java') {
+            registerGroovydocValidation(project)
+        }
 
         // The markers the java-gradle-plugin publishes for each plugin get the description of the project too
         final Provider<Map<String, Object>> markerMetadata = project.provider { pluginMarkerMetadata(extension) }
@@ -483,14 +468,12 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         project.tasks.withType(AbstractPublishToMaven).configureEach { AbstractPublishToMaven task ->
             task.onlyIf('the project is published (grailsPublish.enabled)') { projectPublished.get() }
         }
-        project.tasks.withType(Sign).configureEach { Sign task ->
-            task.onlyIf('the project is published (grailsPublish.enabled)') { projectPublished.get() }
-        }
         if (sharedStagingDirectory == null) {
             // the directory only ever holds what the current build staged; a shared directory is managed by its owner
             TaskProvider<PrepareStagingDirectory> prepareStaging = project.tasks.register(PREPARE_STAGING_TASK, PrepareStagingDirectory) { PrepareStagingDirectory task ->
                 task.description = 'Empties the staging directory of this project.'
                 task.stagingDirectory.set(stagingDirectory)
+                task.published.set(projectPublished)
             }
             final String stagingTaskSuffix = "To${STAGING_REPOSITORY_NAME}Repository"
             project.tasks.withType(PublishToMavenRepository).configureEach { PublishToMavenRepository task ->
@@ -540,6 +523,19 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             project.tasks.named(PublishingPlugin.PUBLISH_LIFECYCLE_TASK_NAME).configure { Task task ->
                 task.dependsOn(uploadProject)
             }
+            if (sharedStagingDirectory != null) {
+                // the shared directory holds what every project, and other builds, staged: it is not this project's alone
+                final String sharedPath = sharedStagingDirectory.path
+                final String projectPath = project.path
+                uploadProject.configure { UploadPublications task ->
+                    task.doFirst {
+                        throw new InvalidUserDataException("Project ${projectPath} cannot be uploaded on its own: with ${GrailsPublishRootPlugin.STAGING_DIRECTORY_VARIABLE} " +
+                                "the projects are staged together in ${sharedPath}, which the root project uploads as one (`uploadPublications` or `publish` " +
+                                "of the root project; with Isolated Projects that needs the plugin ${GrailsPublishRootPlugin.PLUGIN_ID}). " +
+                                'Run `stagePublications` to only stage this project.')
+                    }
+                }
+            }
             // a project that is not published has nothing of its own to upload, release, drop or report on
             final Provider<Boolean> published = extension.enabled
             project.tasks.withType(AbstractRemotePublishTask).configureEach { AbstractRemotePublishTask task ->
@@ -547,6 +543,18 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             }
         }
 
+        // reaching into the root project is not possible with Isolated Projects; such builds collect the tasks in their root project
+        if (project.parent != null && !buildFeatures.isolatedProjects.active.get()) {
+            // by name: for a task the root project has now or gets later, and one this project gets if a test repository is set
+            final String testRepositoryTask = 'publishAllPublicationsToTestCaseMavenRepoRepository'
+            project.rootProject.tasks.named { String name -> name == testRepositoryTask }.configureEach { Task task ->
+                task.dependsOn(project.tasks.named { String name -> name == testRepositoryTask })
+            }
+        }
+
+        // The one place the plugin waits for the project to be evaluated, for what Gradle offers no lazy API for:
+        // creating the publications, choosing how a release is signed (which needs the final version), and adding the
+        // sources and javadoc jars without taking the names of tasks the build registers itself.
         project.afterEvaluate {
             final ExtensionContainer extensionContainer = project.extensions
 
@@ -562,14 +570,14 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             // a plugin leave for later: the publications are only wired to the sign tasks for a release, since that
             // wiring makes Gradle read the components of the publications, which a snapshot build may still change.
             final boolean signedRelease = release.get()
-            if (LOG.infoEnabled) {
-                describePublishing(project, signedRelease)
+            LOG.info('Project {} will be a {}.', project.name, signedRelease ? 'release' : 'snapshot')
+            if (signedRelease) {
+                configureSigning(project, signingEnabled.get())
             }
-            if (signedRelease && !signingEnabled.get()) {
-                lifecycleOncePerBuild(project, "Signing is disabled (${SIGN_VARIABLE}=false): the release is published unsigned.")
-            } else if (signedRelease) {
-                lifecycleOncePerBuild(project, 'Signing is enabled due to release configuration.')
-                lifecycleOncePerBuild(project, signingMessage)
+            // The sources and javadoc jars are set up now, not when the Java plugin is applied: a build or another plugin
+            // that registers a `sourcesJar` or `javadocJar` task of its own after this plugin was applied keeps it.
+            if (project.pluginManager.hasPlugin('java')) {
+                configureJavaProject(project)
             }
             validateProjectPublishable(project as Project)
 
@@ -660,13 +668,6 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             if (signedRelease) {
                 // a live collection: every publication is signed, also one added later (a plugin marker)
                 extensionContainer.getByType(SigningExtension).sign(project.extensions.getByType(PublishingExtension).publications)
-            }
-
-            // reaching into the root project is not possible with Isolated Projects; such builds collect the tasks in their root project
-            if (!buildFeatures.isolatedProjects.active.get() && project.rootProject.tasks.names.contains('publishAllPublicationsToTestCaseMavenRepoRepository')) {
-                project.rootProject.tasks.named('publishAllPublicationsToTestCaseMavenRepoRepository').configure {
-                    it.dependsOn(project.tasks.named('publishAllPublicationsToTestCaseMavenRepoRepository'))
-                }
             }
         }
     }
@@ -1413,9 +1414,8 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
     }
 
     /**
-     * Sets a Java project up for publishing as soon as the Java plugin is applied, before or after this one: the
-     * sources and javadoc jars, the groovydoc in place of the javadoc, and the jar of the test classes. The tasks are
-     * configured lazily, so they see what the build configures later.
+     * Sets a Java project up for publishing, once the project is evaluated: the sources and javadoc jars (those the
+     * build registered itself are kept), the groovydoc in place of the javadoc, and the jar of the test classes.
      */
     protected void configureJavaProject(Project project) {
         project.extensions.configure(JavaPluginExtension) {
@@ -1427,12 +1427,6 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         // Read when the tasks run: a project that is not published does not build its documentation and sources jars
         // for publishing, and is not held to what publishing requires
         final Provider<Boolean> published = project.extensions.getByType(GrailsPublishExtension).enabled
-        ['javadocJar', 'sourcesJar'].each { String name ->
-            tasks.named(name).configure { Task task ->
-                task.onlyIf('the project is published (grailsPublish.enabled)') { published.get() }
-            }
-        }
-
         tasks.named('javadoc').configure {
             if (tasks.names.contains('groovydoc')) {
                 LOG.info('Configuring javadocJar task for project {} to include groovydoc', project.name)
@@ -1557,7 +1551,11 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
 //        if (!publishedSources) {
 //            throw new RuntimeException("Cannot apply Grails Publish Plugin. Project ${project.name} does not have anything to publish.")
 //        }
+    }
 
+    /** A project that documents itself with groovydoc must not have it disabled when it is published */
+    private void registerGroovydocValidation(Project project) {
+        final Provider<Boolean> published = project.extensions.getByType(GrailsPublishExtension).enabled
         registerValidationTask(project, 'grailsPublishValidation') { Task task ->
             // checked when the project is published, not whenever the build is configured
             Provider<Boolean> groovydocDisabled = project.provider {

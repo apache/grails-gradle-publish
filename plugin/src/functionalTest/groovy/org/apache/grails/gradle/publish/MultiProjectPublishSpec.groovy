@@ -295,6 +295,152 @@ tasks.register('publish') {
         when << ['before', 'after']
     }
 
+    private GradleRunner snapshotOfAllSubprojects(File repository) {
+        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-all')
+        runner = setGradleProperty('projectVersion', '0.0.1-SNAPSHOT', runner)
+        addEnvironmentVariable('MAVEN_PUBLISH_URL', repository.toURI().toString(), runner)
+    }
+
+    def "a sourcesJar task that is registered after the plugin was applied is kept and published"() {
+        given: 'a build, or another plugin, registering the task itself, as the Grails profile plugin does'
+        File repository = File.createTempDir('multi-project-repository')
+        toCleanup << repository
+        GradleRunner runner = snapshotOfAllSubprojects(repository)
+        new File(runner.projectDir, 'build.gradle') << """
+subprojects {
+    tasks.register('sourcesJar', Jar) {
+        archiveClassifier = 'sources'
+        from(rootProject.file('settings.gradle')) { into 'registered-by-the-build' }
+    }
+}
+"""
+
+        when:
+        executeTask('publish', runner)
+
+        then:
+        publishedModules(repository) == ['subproject1', 'subproject2']
+        File sources = new File(repository, "${GROUP_PATH}/subproject1/0.0.1-SNAPSHOT").listFiles().find { it.name.endsWith('-sources.jar') }
+        findJarFileEntry('registered-by-the-build/settings.gradle', sources)
+    }
+
+    def "GRAILS_PUBLISH_RELEASE that is set but blank means a snapshot, for signing and for the upload alike"() {
+        given: 'release versions, and the variable as an empty input of a CI workflow leaves it'
+        File repository = File.createTempDir('multi-project-repository')
+        toCleanup << repository
+        GradleRunner runner = setGradleProperty('projectVersion', '0.0.1', snapshotOfAllSubprojects(repository))
+        runner = addEnvironmentVariable('GRAILS_PUBLISH_RELEASE', ' ', runner)
+
+        when:
+        BuildResult result = executeTask('publish', runner)
+
+        then: 'the projects are not signed, and uploaded as the snapshots they were declared to be'
+        result.output.contains('using variable instead of project version')
+        !result.tasks.any { it.path.contains(':sign') }
+        result.output.contains('Publishing 2 modules as a snapshot with MAVEN_PUBLISH')
+        publishedModules(repository) == ['subproject1', 'subproject2']
+    }
+
+    def "a directory another project shares through a configuration of its own is never taken for staged publications"() {
+        given: 'a project that does not publish, sharing a directory with attributes but no category'
+        File repository = File.createTempDir('multi-project-repository')
+        toCleanup << repository
+        GradleRunner runner = snapshotOfAllSubprojects(repository)
+        File buildFile = new File(runner.projectDir, 'build.gradle')
+        assert buildFile.text.contains('subprojects { project ->')
+        buildFile.text = buildFile.text.replace('subprojects { project ->', "configure(subprojects.findAll { it.name != 'other' }) { project ->")
+        new File(runner.projectDir, 'settings.gradle') << "\ninclude 'other'\n"
+        File other = new File(runner.projectDir, 'other')
+        new File(other, 'stuff/secret').mkdirs()
+        new File(other, 'stuff/secret/notes.txt').text = 'not for publishing'
+        new File(other, 'build.gradle').text = """
+            configurations {
+                bundle {
+                    canBeConsumed = true
+                    canBeResolved = false
+                    attributes {
+                        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, 'frontend-bundle'))
+                    }
+                }
+            }
+            artifacts {
+                bundle(layout.projectDirectory.dir('stuff'))
+            }
+        """.stripIndent()
+
+        when:
+        executeTask('publish', runner)
+
+        then:
+        publishedModules(repository) == ['subproject1', 'subproject2']
+        !new File(repository, 'secret').exists()
+    }
+
+    def "a build whose projects are all not published has nothing to upload, which is no error"() {
+        given:
+        File repository = File.createTempDir('multi-project-repository')
+        toCleanup << repository
+        GradleRunner runner = snapshotOfAllSubprojects(repository)
+        new File(runner.projectDir, 'build.gradle') << """
+subprojects {
+    grailsPublish {
+        enabled = false
+    }
+}
+"""
+
+        when:
+        BuildResult result = executeTask('publish', runner)
+
+        then:
+        result.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
+        result.output.contains('Nothing is uploaded')
+        publishedModules(repository) == []
+    }
+
+    def "a publish type that does not exist is rejected by the upload, whatever the log level"() {
+        given:
+        File repository = File.createTempDir('multi-project-repository')
+        toCleanup << repository
+        GradleRunner runner = snapshotOfAllSubprojects(repository)
+
+        when: 'the build is only configured'
+        BuildResult configured = executeTask('help', ['-PsnapshotPublishType=BOGUS'] + arguments, runner)
+
+        then: 'nothing is read that no task needs'
+        configured.task(':help').outcome == TaskOutcome.SUCCESS
+
+        when:
+        BuildResult result = runner.withArguments(['publish', '-PsnapshotPublishType=BOGUS'] + arguments).forwardOutput().buildAndFail()
+
+        then:
+        result.output.contains('`BOGUS` is not a valid snapshotPublishType')
+        publishedModules(repository) == []
+
+        where:
+        arguments << [[], ['--info']]
+    }
+
+    def "with a shared staging directory a project is not uploaded on its own, and the root project uploads what is in it"() {
+        given:
+        File repository = File.createTempDir('multi-project-repository')
+        toCleanup << repository
+        GradleRunner runner = addEnvironmentVariable('GRAILS_PUBLISH_STAGING_DIRECTORY', 'build/shared-staging', snapshotOfAllSubprojects(repository))
+
+        when:
+        BuildResult single = runner.withArguments(':subproject1:publish', '--stacktrace').forwardOutput().buildAndFail()
+
+        then:
+        single.output.contains('Project :subproject1 cannot be uploaded on its own')
+        publishedModules(repository) == []
+
+        when:
+        executeTask('publish', runner)
+
+        then:
+        publishedModules(repository) == ['subproject1', 'subproject2']
+    }
+
     def "subprojects that each load the plugin in a class loader of their own publish together"() {
         given: 'a root project without the plugin, and two subprojects with different buildscript classpaths'
         File repository = File.createTempDir('multi-project-repository')

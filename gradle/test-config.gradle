@@ -49,6 +49,8 @@ testing {
                 implementation "io.github.cjstehno.ersatz:ersatz-groovy:$ersatzVersion"
                 implementation "org.apache.maven:maven-repository-metadata:$mavenVersion"
                 implementation "org.apache.maven:maven-model:$mavenVersion"
+                // generates the TLS certificate of the https server the transport is tested against
+                implementation "org.bouncycastle:bcpkix-jdk18on:$bouncyCastleVersion"
             }
         }
 

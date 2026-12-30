@@ -77,7 +77,13 @@ class RemotePublisher implements Closeable {
      * Maven Central is left closed, or validated, but not released: see {@link #release} and {@link #drop}.
      */
     void upload(Collection<File> stagedDirectories) {
+        // first of all: whatever happens to this upload, a later releasePublications must not act on an earlier one
+        forgetRecordedRelease()
         StagedRepository staged = StagedRepository.scan(stagedDirectories)
+        if ((staged.empty || !staged.modules) && stagedDirectories.any { File directory -> new File(directory, StagedRepository.NOT_PUBLISHED_MARKER).file }) {
+            LOG.lifecycle('Nothing is uploaded: no project that is published staged anything (grailsPublish.enabled is false).')
+            return
+        }
         if (staged.empty || !staged.modules) {
             throw new InvalidUserDataException('Nothing is staged for upload. Run the `stagePublications` task of the projects to publish ' +
                     '(the `publish` task does), and check that the Grails Publish plugin is applied to them.')
@@ -140,24 +146,27 @@ class RemotePublisher implements Closeable {
 
     private void uploadToRepository(StagedRepository staged, String url, HttpCredentials credentials, Collection<String> skippedChecksums) {
         RepositoryAccess repository = repositoryAccess(url, credentials)
-        forgetRecordedRelease()
         LOG.lifecycle('Uploading to the Maven repository {}', repository.describe())
         List<StagedFile> files = MavenMetadataMerger.merge(staged.filesWithout(skippedChecksums), repository, configuration.parallelism)
         new ParallelUploader(repository, configuration.parallelism).upload(files)
     }
 
     /**
-     * What is uploaded now is complete once uploaded, so there is nothing to release or drop afterwards. A record of
-     * an earlier staged release must not stay behind: `publish releasePublications` would otherwise upload this and
-     * then release that.
+     * The record of an earlier uploaded release must not outlive the start of another upload: `publish
+     * releasePublications` would otherwise, if this upload is complete once done or fails before it has a record of
+     * its own, release that earlier one. Only a Nexus staging repository whose upload did not complete is kept, to be
+     * continued; in that state it cannot be released.
      */
     private void forgetRecordedRelease() {
         PublishState recorded = configuration.stateFile != null ? PublishState.read(configuration.stateFile) : null
-        if (recorded != null) {
-            LOG.lifecycle('This upload is complete once done, so the record of the earlier uploaded release {} ({}) is discarded. ' +
-                    'To release or drop that one, name it with GRAILS_PUBLISH_DEPLOYMENT_ID.', recorded.id, recorded.phase)
-            Files.deleteIfExists(configuration.stateFile)
+        if (recorded == null || (recorded.type == PublishState.NEXUS && recorded.phase == PublishState.UPLOADING)) {
+            return
         }
+        if (recorded.phase != PublishState.RELEASED) {
+            LOG.lifecycle('A new upload starts, so the record of the earlier uploaded release {} ({}) is discarded. ' +
+                    'To release or drop that one, name it with GRAILS_PUBLISH_DEPLOYMENT_ID.', recorded.id, recorded.phase)
+        }
+        Files.deleteIfExists(configuration.stateFile)
     }
 
     private RepositoryAccess repositoryAccess(String url, HttpCredentials credentials) {
@@ -582,6 +591,10 @@ class RemotePublisher implements Closeable {
 
     /** Credentials and artifacts are not sent over plain http, except to this machine */
     private void requireSecure(URI uri) {
+        if (!(uri.scheme in ['http', 'https'])) {
+            throw new InvalidUserDataException("Cannot publish to ${uri}: the plugin uploads to https repositories and to directories " +
+                    "(a path or a file: URL). Other transports, such as ${uri.scheme}, are not supported.")
+        }
         if (uri.scheme == 'https' || configuration.allowInsecureProtocol) {
             return
         }

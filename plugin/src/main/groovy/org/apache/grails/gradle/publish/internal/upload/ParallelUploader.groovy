@@ -34,8 +34,8 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * Uploads files to a repository, several at a time.
  *
- * The files of the artifacts go first and the repository metadata last, so a repository never advertises a version
- * whose files are not there yet. The first file that cannot be uploaded (after the transport's retries) stops the
+ * The files of the artifacts go first, then their checksums, and the repository metadata last, so a repository never
+ * has a checksum without its file, nor advertises a version whose files are not there yet. The first file that cannot be uploaded (after the transport's retries) stops the
  * upload: files not yet started are skipped, and the failure names every file that failed.
  */
 @CompileStatic
@@ -62,15 +62,23 @@ class ParallelUploader {
      * @throws UploadFailedException if any file could not be uploaded
      */
     int upload(List<StagedFile> files) {
-        List<StagedFile> artifacts = files.findAll { !it.metadata }
-        List<StagedFile> metadata = files.findAll { it.metadata }
+        // A file goes before its checksums: a repository manager checks a checksum against the file it has, and
+        // Artifactory rejects one that arrives first. The repository metadata goes last.
+        List<List<StagedFile>> phases = [
+                files.findAll { !it.metadata && it.checksumExtension == null },
+                files.findAll { !it.metadata && it.checksumExtension != null },
+                files.findAll { it.metadata && it.checksumExtension == null },
+                files.findAll { it.metadata && it.checksumExtension != null },
+        ]
         AtomicInteger done = new AtomicInteger()
         int total = files.size()
         LOG.lifecycle('Uploading {} files to {} ({} at a time)', total, repository.describe(), parallelism)
         ExecutorService executor = Executors.newFixedThreadPool(parallelism, threadFactory())
         try {
-            int uploaded = uploadAll(executor, artifacts, done, total)
-            uploaded += uploadAll(executor, metadata, done, total)
+            int uploaded = 0
+            for (List<StagedFile> phase : phases) {
+                uploaded += uploadAll(executor, phase, done, total)
+            }
             LOG.lifecycle('Uploaded {} files to {}', uploaded, repository.describe())
             return uploaded
         } finally {

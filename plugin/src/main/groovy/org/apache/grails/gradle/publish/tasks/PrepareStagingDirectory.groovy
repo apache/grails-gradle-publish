@@ -22,6 +22,7 @@ import groovy.transform.CompileStatic
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileSystemOperations
+import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.UntrackedTask
@@ -36,8 +37,15 @@ import javax.inject.Inject
 @UntrackedTask(because = 'Always runs before staging')
 abstract class PrepareStagingDirectory extends DefaultTask {
 
+    /** Left behind in the staging directory of a project that is not published (grailsPublish.enabled = false) */
+    static final String NOT_PUBLISHED_MARKER = '.grails-publish-not-published'
+
     @Internal
     abstract DirectoryProperty getStagingDirectory()
+
+    /** Whether the project is published; one that is not says so, so that an upload of nothing else is no error */
+    @Internal
+    abstract Property<Boolean> getPublished()
 
     @Inject
     protected abstract FileSystemOperations getFileSystemOperations()
@@ -45,5 +53,10 @@ abstract class PrepareStagingDirectory extends DefaultTask {
     @TaskAction
     void prepare() {
         fileSystemOperations.delete { it.delete(stagingDirectory) }
+        if (!published.getOrElse(true)) {
+            File directory = stagingDirectory.get().asFile
+            directory.mkdirs()
+            new File(directory, NOT_PUBLISHED_MARKER).text = ''
+        }
     }
 }

@@ -52,6 +52,27 @@ class ParallelUploaderSpec extends Specification {
         fixture.delete()
     }
 
+    def 'a file is uploaded before its checksums, and the repository metadata last'() {
+        given: 'files listed with the checksums and the metadata first'
+        RecordingRepository repository = new RecordingRepository(writeMillis: 5)
+        List<String> names = (1..6).collect { "org/example/lib/1.0/lib-1.0-${it}.jar" as String }
+        List<StagedFile> files = []
+        files << new StagedFile('org/example/lib/maven-metadata.xml.sha1', 'm'.bytes)
+        files << new StagedFile('org/example/lib/maven-metadata.xml', 'm'.bytes)
+        names.each { files << new StagedFile(it + '.sha1', 'c'.bytes) << new StagedFile(it + '.md5', 'c'.bytes) }
+        names.each { files << new StagedFile(it, 'j'.bytes) << new StagedFile(it + '.asc', 's'.bytes) }
+
+        when:
+        new ParallelUploader(repository, 4).upload(files)
+
+        then:
+        List<String> written = repository.written
+        written.size() == files.size()
+        names.every { written.indexOf(it) < written.indexOf(it + '.sha1') && written.indexOf(it) < written.indexOf(it + '.md5') }
+        written[-2] == 'org/example/lib/maven-metadata.xml'
+        written[-1] == 'org/example/lib/maven-metadata.xml.sha1'
+    }
+
     /** A repository that records what happens to it */
     static class RecordingRepository implements RepositoryAccess {
         final List<String> written = new CopyOnWriteArrayList<>()

@@ -30,8 +30,9 @@ class StagedModule {
     String artifactId
     String version
 
+    /** As the plugin decides whether a project is a release: any version ending in SNAPSHOT is a snapshot */
     boolean isSnapshot() {
-        version.endsWith('-SNAPSHOT')
+        version.endsWith('SNAPSHOT')
     }
 
     /** The directory of the module version below the repository root */

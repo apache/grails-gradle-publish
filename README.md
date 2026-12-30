@@ -107,6 +107,8 @@ Other changes:
   (`https://ossrh-staging-api.central.sonatype.com/service/local/` as `NEXUS_PUBLISH_URL`) keeps working with
   `NEXUS_PUBLISH`. `CENTRAL_PUBLISH` uses the Publisher API of Maven Central directly instead, which can drop a
   deployment reliably; switching is a change of `releasePublishType` and of the variable names of the credentials.
+- `MAVEN_PUBLISH_URL` is an `https` URL (or `http`, see below), a `file:` URL or a directory. The other transports of
+  Gradle's own repositories (`s3://`, `gcs://`, `sftp://`) are not supported.
 - A release is signed in process from `SIGNING_SECRET_KEY` or `SIGNING_KEYRING`; a key without a passphrase works
   with both. The `gpg` command is used when neither is set, as before.
 - An additional publication whose component contains class or resource directories fails when the project is
@@ -315,14 +317,16 @@ file: one that changed since it was uploaded fails the upload, and the release i
 Several builds can release together, as the builds of grails-core do, by staging into one directory: set
 `GRAILS_PUBLISH_STAGING_DIRECTORY` (or the property `grailsPublishStagingDirectory`) to the same directory in each,
 run `stagePublications` in all but the last, and `publish` in the last, which uploads everything in the directory.
-The plugin does not empty a directory given this way.
+The plugin does not empty a directory given this way. What is in it is uploaded as one by the root project: a single
+project (`:core:publish`) cannot be uploaded on its own from a shared directory.
 
 By default, a `release` or `snapshot` build is determined by the `project.version` or `projectVersion` gradle property. To override this behavior, use the environment variable `GRAILS_PUBLISH_RELEASE` with a boolean value to indicate if the build is a `release` or `snapshot`.
 
-The plugin decides this when it is applied. A project that has no version yet at that point, such as one that applies
-the plugin in its `plugins` block and sets `version` further down its build script, is decided from `projectVersion`.
-Once the project is evaluated, the plugin warns if the project still has no version, which it would publish as
-`unspecified`, or if its version is a snapshot where `projectVersion` is not, or the other way round.
+The plugin decides this once the project is evaluated, from the version the project has then: a project is free to
+set `version` after applying the plugin. A version ending in `SNAPSHOT` is a snapshot. A project that still has no
+version is reported, would be published as `unspecified`, and is judged by `projectVersion`. When
+`GRAILS_PUBLISH_RELEASE` is set, it decides: `true` is a release, and anything else, a blank value included, is a
+snapshot.
 
 ### Grails Plugin Descriptors
 

@@ -19,6 +19,7 @@
 package org.apache.grails.gradle.publish.internal.http
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import org.gradle.api.logging.Logger
 import org.gradle.api.logging.Logging
 
@@ -69,10 +70,6 @@ class HttpTransport implements Closeable {
                 // redirects are followed here, so that credentials are never sent on to another host
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .executor(executor)
-        Authenticator proxyAuthenticator = proxyAuthenticator()
-        if (proxyAuthenticator != null) {
-            builder.authenticator(proxyAuthenticator)
-        }
         SSLContext sslContext = trustStoreContext()
         if (sslContext != null) {
             builder.sslContext(sslContext)
@@ -81,28 +78,20 @@ class HttpTransport implements Closeable {
     }
 
     /**
-     * Credentials for a proxy, from the system properties Gradle itself reads them from ({@code https.proxyUser} and
-     * {@code https.proxyPassword}, or the {@code http.} ones), only ever given to a proxy. Note that the JDK does not
-     * send basic credentials to the proxy of an https connection unless {@code jdk.http.auth.tunneling.disabledSchemes}
-     * is set to an empty value.
+     * Credentials for a proxy, from the system properties Gradle itself reads them from: {@code https.proxyUser} and
+     * {@code https.proxyPassword} for an https repository, the {@code http.} ones for an http one. They are sent with
+     * the request as a header, which the JDK passes to a proxy only, never to the repository, and leaves out when no
+     * proxy is used. Note that the JDK does not send basic credentials to the proxy of an https connection unless
+     * {@code jdk.http.auth.tunneling.disabledSchemes} is set to an empty value.
      */
-    private static Authenticator proxyAuthenticator() {
-        Map<String, String> users = [https: System.getProperty('https.proxyUser'), http: System.getProperty('http.proxyUser')]
-        if (!users.values().any()) {
+    private static String proxyAuthorization(URI uri) {
+        String scheme = uri.scheme == 'https' ? 'https' : 'http'
+        String user = System.getProperty("${scheme}.proxyUser")
+        if (!user) {
             return null
         }
-        new Authenticator() {
-            @Override
-            protected PasswordAuthentication getPasswordAuthentication() {
-                if (requestorType != Authenticator.RequestorType.PROXY) {
-                    return null
-                }
-                String scheme = users[requestingProtocol?.toLowerCase()] ? requestingProtocol.toLowerCase() : users.find { it.value }?.key
-                String user = users[scheme]
-                String password = System.getProperty("${scheme}.proxyPassword")
-                user != null ? new PasswordAuthentication(user, (password ?: '').toCharArray()) : null
-            }
-        }
+        String password = System.getProperty("${scheme}.proxyPassword") ?: ''
+        'Basic ' + Base64.encoder.encodeToString("${user}:${password}".getBytes(StandardCharsets.UTF_8))
     }
 
     HttpSettings getSettings() {
@@ -218,13 +207,34 @@ class HttpTransport implements Closeable {
             if (!redirect || !location || redirects >= MAX_REDIRECTS) {
                 return result
             }
-            current = current.resolve(location)
+            URI next
+            try {
+                next = current.resolve(location)
+            } catch (IllegalArgumentException e) {
+                throw new HttpFailureException("${method} ${current} was redirected to `${location}`, which is not a valid location", result.status, e)
+            }
+            if (uri.scheme == 'https' && next.scheme != 'https') {
+                throw new HttpFailureException("${method} ${current} was redirected to ${next}, which is not https: the request is not sent on", result.status, null)
+            }
+            current = next
             LOG.info('{} {} was redirected to {}', method, uri, current)
         }
     }
 
-    private static boolean sameOrigin(URI first, URI second) {
-        first.scheme == second.scheme && first.host == second.host && first.port == second.port
+    @PackageScope
+    static boolean sameOrigin(URI first, URI second) {
+        if (first.host == null || !first.host.equalsIgnoreCase(second.host)) {
+            return false
+        }
+        if (first.scheme == second.scheme) {
+            return port(first) == port(second)
+        }
+        // the same host asking for https in place of http, on the standard ports
+        first.scheme == 'http' && second.scheme == 'https' && port(first) == 80 && port(second) == 443
+    }
+
+    private static int port(URI uri) {
+        uri.port != -1 ? uri.port : (uri.scheme == 'https' ? 443 : 80)
     }
 
     private HttpResult sendOnce(String method, URI uri, HttpCredentials credentials, Map<String, String> headers,
@@ -234,6 +244,10 @@ class HttpTransport implements Closeable {
                 .header('User-Agent', settings.userAgent)
         if (credentials != null) {
             request.header('Authorization', credentials.authorization)
+        }
+        String proxyAuthorization = proxyAuthorization(uri)
+        if (proxyAuthorization != null) {
+            request.header('Proxy-Authorization', proxyAuthorization)
         }
         headers?.each { String name, String value -> request.header(name, value) }
         request.method(method, body != null ? body.get() : HttpRequest.BodyPublishers.noBody())

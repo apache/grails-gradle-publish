@@ -767,8 +767,17 @@ class GrailsPublishGradlePluginTest extends Specification {
         project.extensions.extraProperties.set('grailsPublishSign', value)
         project.plugins.apply('java')
 
-        when:
+        when: 'signing is set up once the project is evaluated and known to be a release'
         project.plugins.apply('org.apache.grails.gradle.grails-publish')
+        GrailsPublishExtension gpe = project.extensions.getByType(GrailsPublishExtension)
+        gpe.githubSlug.set('apache/grails-core')
+        gpe.license {
+            name = 'Apache-2.0'
+        }
+        gpe.title.set('Test')
+        gpe.desc.set('Test')
+        gpe.developers = ['jdaugherty': 'James Daugherty']
+        ((ProjectInternal) project).evaluate()
 
         then:
         project.extensions.getByType(org.gradle.plugins.signing.SigningExtension).required == required
@@ -780,6 +789,33 @@ class GrailsPublishGradlePluginTest extends Specification {
         'the String FALSE'  | 'FALSE' | false
         'the Boolean true'  | true    | true
         'the String true'   | 'true'  | true
+    }
+
+    def 'what a snapshot build signs itself is left alone'() {
+        given:
+        def project = ProjectBuilder.builder().withName('test-project').build()
+        project.version = '1.0.0-SNAPSHOT'
+        project.plugins.apply('java')
+        project.plugins.apply('org.apache.grails.gradle.grails-publish')
+        GrailsPublishExtension gpe = project.extensions.getByType(GrailsPublishExtension)
+        gpe.githubSlug.set('apache/grails-core')
+        gpe.license {
+            name = 'Apache-2.0'
+        }
+        gpe.title.set('Test')
+        gpe.desc.set('Test')
+        gpe.developers = ['jdaugherty': 'James Daugherty']
+        def signing = project.extensions.getByType(org.gradle.plugins.signing.SigningExtension)
+        signing.sign(project.tasks.getByName('jar'))
+
+        when:
+        ((ProjectInternal) project).evaluate()
+
+        then: 'its sign task is not skipped, and signing stays required as the build has it'
+        def task = project.tasks.withType(org.gradle.plugins.signing.Sign).first()
+        ((org.gradle.api.internal.TaskInternal) task).onlyIf.isSatisfiedBy(task)
+        signing.required
+        signing.signatories.getClass() == org.gradle.plugins.signing.signatory.pgp.PgpSignatoryProvider
     }
 
     def 'the root plugin cannot be applied to a subproject'() {

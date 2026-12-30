@@ -33,11 +33,14 @@ import org.gradle.api.artifacts.ArtifactView
 import org.codehaus.groovy.runtime.InvokerHelper
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.Dependency
+import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.api.attributes.Attribute
 import org.gradle.api.attributes.AttributeContainer
 import org.gradle.api.attributes.Category
 import org.gradle.api.file.Directory
 import org.gradle.api.file.FileCollection
+import org.gradle.api.logging.Logger
+import org.gradle.api.logging.Logging
 import org.gradle.api.provider.Provider
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
@@ -60,6 +63,8 @@ import org.gradle.api.tasks.TaskProvider
  */
 @CompileStatic
 class GrailsPublishRootPlugin implements Plugin<Project> {
+
+    private static final Logger LOGGER = Logging.getLogger(GrailsPublishRootPlugin)
 
     public static final String PLUGIN_ID = 'org.apache.grails.gradle.grails-publish-root'
     public static final String TASK_GROUP = 'grails publish'
@@ -144,12 +149,20 @@ class GrailsPublishRootPlugin implements Plugin<Project> {
         staged.description = 'The staged publications of every project of the build that publishes'
         stagedAttributes(project, staged.attributes)
         // projects that do not publish have nothing to offer and are left out
-        FileCollection stagedDirectories = staged.incoming.artifactView { ArtifactView.ViewConfiguration view ->
-            view.lenient(true)
-        }.files
+        ArtifactView view = staged.incoming.artifactView { ArtifactView.ViewConfiguration configuration ->
+            configuration.lenient(true)
+        }
+        // Only what this plugin offered: a variant of another project that declares attributes but no category is
+        // compatible with any request, and must never be taken for something to upload
+        Provider<List<File>> stagedDirectories = view.artifacts.resolvedArtifacts.map { Set<ResolvedArtifactResult> results ->
+            results.findAll { ResolvedArtifactResult result ->
+                result.variant.attributes.getAttribute(STAGED_ATTRIBUTE) == STAGED_ATTRIBUTE_VALUE
+            }.collect { ResolvedArtifactResult result -> result.file }
+        }
+        FileCollection stagedFiles = view.files
 
         TaskProvider<UploadPublications> upload = registerRemoteTasks(project, 'the build', false) { UploadPublications task ->
-            task.stagedDirectories.from(stagedDirectories)
+            task.stagedDirectories.from(project.files(stagedDirectories).builtBy(stagedFiles))
             File shared = sharedStagingDirectory(project)
             if (shared != null) {
                 task.stagedDirectories.from(shared)
@@ -296,6 +309,12 @@ class GrailsPublishRootPlugin implements Plugin<Project> {
             if (extraProperties.has(property)) {
                 String value = extraProperties.get(property)?.toString()
                 if (value) {
+                    if (candidate != project) {
+                        // said when a task that needs the setting is configured, not whenever the build is
+                        LOGGER.warn('Property `{}` of {} was read from {}. Declare it on the project itself, in its build script, or as a ' +
+                                'Gradle property (gradle.properties, -P{}=..., ORG_GRADLE_PROJECT_{}): parent project properties cannot be ' +
+                                'read with Isolated Projects.', property, project, candidate, property, property)
+                    }
                     return project.providers.provider { value }
                 }
             }

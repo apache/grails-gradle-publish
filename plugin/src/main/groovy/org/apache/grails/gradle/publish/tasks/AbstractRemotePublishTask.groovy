@@ -169,9 +169,11 @@ abstract class AbstractRemotePublishTask extends DefaultTask {
 
     protected RemoteConfiguration toConfiguration() {
         RemoteConfiguration configuration = new RemoteConfiguration()
-        String release = text(releaseOverride)
+        // as the project plugin reads it: a variable that is set decides, and anything but `true`, a blank value
+        // included, is a snapshot
+        String release = releaseOverride.orNull
         if (release != null) {
-            configuration.release = Boolean.parseBoolean(release)
+            configuration.release = Boolean.parseBoolean(release.trim())
         }
         configuration.snapshotPublishType = publishType(snapshotPublishType, 'snapshotPublishType', PublishType.MAVEN_PUBLISH)
         configuration.releasePublishType = publishType(releasePublishType, 'releasePublishType', PublishType.NEXUS_PUBLISH)

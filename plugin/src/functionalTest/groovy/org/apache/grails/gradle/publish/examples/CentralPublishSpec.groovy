@@ -324,8 +324,12 @@ class CentralPublishSpec extends ExampleProjectSpecification {
         MockCentral central = startCentral()
         GradleRunner runner = release(ARTIFACT_ID, central)
         new File(runner.projectDir, 'build.gradle') << '''
-            tasks.named('javadocJar') { enabled = false }
-            tasks.named('sourcesJar') { enabled = false }
+            // by type: the plugin adds the two tasks once the project is evaluated, unless the build has them already
+            tasks.withType(Jar).configureEach {
+                if (name in ['javadocJar', 'sourcesJar']) {
+                    enabled = false
+                }
+            }
         '''.stripIndent()
 
         when:

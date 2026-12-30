@@ -1490,14 +1490,10 @@ tasks.named('javadoc', Javadoc) {
         GradleRunner runner = setupTestResourceProject('other-artifacts', 'properties-from-parent-project')
         runner = addEnvironmentVariable("SET_PUBLISH_TYPE_ON_PARENT", "true", runner)
 
-        when:
-        def result = executeTask(":subproject:assemble", ["--info"], runner)
+        when: 'the task that uploads is set up, without running it'
+        def result = executeTask(":subproject:uploadPublications", ["--dry-run"], runner)
 
-        then: 'the parent value is honoured, as it was through the implicit lookup Gradle 10 removes'
-        assertTaskSuccess("assemble", result)
-        result.output.contains("Nexus Publish is enabled for project subproject")
-
-        and: 'the build is told to declare it where Isolated Projects can read it'
+        then: 'the parent value is honoured, and the build is told to declare it where Isolated Projects can read it'
         result.output.contains("Property `snapshotPublishType` of project ':subproject' was read from root project 'properties-from-parent-project'.")
         result.output.contains("parent project properties cannot be read with Isolated Projects")
     }

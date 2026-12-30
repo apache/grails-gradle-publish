@@ -44,6 +44,9 @@ class StagedRepository {
      * Reads the directories. A file staged in more than one directory is an error: two projects publishing the same
      * coordinates would overwrite each other in the remote repository.
      */
+    /** A file a project that is not published leaves in its staging directory; never part of what is staged */
+    static final String NOT_PUBLISHED_MARKER = '.grails-publish-not-published'
+
     static StagedRepository scan(Collection<File> directories) {
         Map<String, StagedFile> byPath = new TreeMap<>()
         Set<Path> seen = [] as Set<Path>
@@ -54,7 +57,9 @@ class StagedRepository {
             }
             List<Path> found
             try (Stream<Path> stream = Files.walk(root)) {
-                found = stream.filter { Path candidate -> Files.isRegularFile(candidate) }.collect(Collectors.toList())
+                found = stream.filter { Path candidate ->
+                    Files.isRegularFile(candidate) && candidate.fileName.toString() != NOT_PUBLISHED_MARKER
+                }.collect(Collectors.toList())
             }
             for (Path file : found) {
                 String path = root.relativize(file).toString().replace(File.separatorChar, '/' as char)
