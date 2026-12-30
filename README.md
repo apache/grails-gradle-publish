@@ -596,6 +596,27 @@ This project can be published to your local Maven repository by running:
 ./gradlew publishToMavenLocal
 ```
 
+Publishing This Plugin
+---
+This repository publishes the plugin with the plugin itself. A project cannot apply the plugin it builds, so this
+takes two builds:
+
+- The plugin project (`plugin/`) creates its publications with Gradle's `maven-publish` plugin, signs them for a
+  release with the `signing` plugin, and only stages them, in `build/staging`.
+- The build in `release/` includes this build, which makes Gradle build the plugin from the sources of the checkout,
+  and applies `org.apache.grails.gradle.grails-publish-root`. Its tasks upload, release and drop what was staged.
+
+```shell
+./gradlew -p release publish               # stages, then uploads; a release is left closed in the staging repository
+./gradlew -p release publicationStatus
+./gradlew -p release releasePublications   # or dropPublications
+```
+
+The release build takes the same settings as any build using the plugin: `GRAILS_PUBLISH_RELEASE`, the
+`MAVEN_PUBLISH_*` variables for a snapshot and the `NEXUS_PUBLISH_*` variables for a release. A release is signed in
+process with the armored private key in `SIGNING_SECRET_KEY`; `SIGNING_PASSPHRASE` is only set for a key that has
+one. No other plugin is involved in publishing.
+
 Grails Publish Release Verification
 ---
 

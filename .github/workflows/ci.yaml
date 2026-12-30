@@ -93,11 +93,13 @@ jobs:
           MAVEN_PUBLISH_URL: 'https://repository.apache.org/content/repositories/snapshots'
           MAVEN_PUBLISH_USERNAME: ${{ secrets.NEXUS_USER }}
           MAVEN_PUBLISH_PASSWORD: ${{ secrets.NEXUS_PW  }}
+        # the build in release/ uploads what the plugin project stages, with the plugin built from this checkout
         run: >
-          ./gradlew publish aggregateChecksums aggregatePublishedArtifacts
+          ./gradlew -p release publish
           --no-build-cache
           --rerun-tasks
-          -Dorg.gradle.internal.publish.checksums.insecure=true
+      - name: "🧾 Generate checksums and published artifacts files"
+        run: ./gradlew aggregateChecksums aggregatePublishedArtifacts
       - name: "📤 Upload checksums"
         uses: actions/upload-artifact@v7
         with:

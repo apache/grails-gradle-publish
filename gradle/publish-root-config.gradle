@@ -17,33 +17,6 @@
  *  under the License.
  */
 
-// Workaround needed for nexus publishing bug
-// version and group must be specified in the root project
-// https://github.com/gradle-nexus/publish-plugin/issues/310
-version = projectVersion
-group = 'this.will.be.overridden'
-
-if (isReleaseVersion) {
-    apply plugin: 'io.github.gradle-nexus.publish-plugin'
-
-    nexusPublishing {
-        String projectDescription = System.getenv('NEXUS_PUBLISH_DESCRIPTION')
-        if (projectDescription) {
-            repositoryDescription = "${projectDescription}"
-        }
-        repositories {
-            sonatype {
-                if (System.getenv('NEXUS_PUBLISH_URL')) {
-                    nexusUrl = uri(System.getenv('NEXUS_PUBLISH_URL'))
-                }
-                username = System.getenv('NEXUS_PUBLISH_USERNAME')
-                password = System.getenv('NEXUS_PUBLISH_PASSWORD')
-                stagingProfileId = System.getenv('NEXUS_PUBLISH_STAGING_PROFILE_ID')
-            }
-        }
-    }
-}
-
 tasks.register('publishAllPublicationsToTestCaseMavenRepoRepository').configure {
     dependsOn(
             subprojects

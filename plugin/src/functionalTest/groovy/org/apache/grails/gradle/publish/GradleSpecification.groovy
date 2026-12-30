@@ -36,9 +36,12 @@ abstract class GradleSpecification extends Specification {
 
     private static GradleRunner gradleRunner
 
+    /** The Gradle user home of every build the functional tests run */
+    protected static Path testKitDirectory
+
     void setupSpec() {
         basePath = Files.createTempDirectory("gradle-projects")
-        Path testKitDirectory = Files.createDirectories(basePath.resolve('.gradle'))
+        testKitDirectory = Files.createDirectories(basePath.resolve('.gradle'))
         // The test kit directory is the Gradle user home of every build, so its gradle.properties win over those of
         // the projects: every build runs with the configuration cache and fails on any configuration cache problem
         testKitDirectory.resolve('gradle.properties').toFile().text = '''\
@@ -56,6 +59,8 @@ abstract class GradleSpecification extends Specification {
                         name = 'PluginUnderTest'
                         url = uri('${pluginRepository}')
                     }
+                    // declaring a repository replaces the default, which a build that declares none relies on
+                    gradlePluginPortal()
                 }
             }
             gradle.lifecycle.beforeProject { project ->

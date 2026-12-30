@@ -39,6 +39,7 @@ tasks.named('rat') {
             '**/.gitignore', // git configuration isn't code
             '**/.gitkeep', // git configuration isn't code
             'etc/bin/results/**', // exclude build directories
+            'release/build/**', // the build directory of the release build
             '**/*.png', '**/*.svg', '**/*.ico', '**/*.eps', '**/*.icns', '**/*.jpg', '**/*.jpeg', '**/*.gif', // Image files
             '**/*.db', // H2 database test files
             '**/*.gitkeep', // Empty Gitkeep file

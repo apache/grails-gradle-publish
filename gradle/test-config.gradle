@@ -99,6 +99,12 @@ tasks.named('functionalTest').configure { Test it ->
             .withPathSensitivity(PathSensitivity.RELATIVE)
             .withPropertyName('example-projects')
 
+    // SelfReleaseSpec runs the release build of this repository from a copy of its build files
+    it.inputs.files(rootProject.fileTree(rootProject.projectDir) {
+        include 'settings.gradle', 'build.gradle', 'gradle.properties', 'gradle/*.gradle', 'buildSrc/build.gradle',
+                'release/*.gradle', 'release/gradle.properties', 'plugin/build.gradle'
+    }).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName('release-build')
+
     // SupportedScenariosSpec checks the documentation and the sources against the tests
     it.inputs.file(rootProject.layout.projectDirectory.file('README.md'))
             .withPathSensitivity(PathSensitivity.RELATIVE)
