@@ -560,7 +560,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         
             apply plugin: 'org.apache.grails.gradle.grails-publish'
             grailsPublish {
-                githubSlug = 'apache/grails-cores'
+                githubSlug = 'apache/grails-gradle-publish'
                 license {
                     name = 'Apache-2.0'
                 }

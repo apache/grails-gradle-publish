@@ -28,7 +28,7 @@ dependencies {
 }
 
 grailsPublish {
-    githubSlug = 'apache/grails-cores'
+    githubSlug = 'apache/grails-gradle-publish'
     license {
         name = 'Apache-2.0'
     }
