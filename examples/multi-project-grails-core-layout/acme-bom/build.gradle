@@ -55,7 +55,7 @@ ext {
 apply from: rootProject.layout.projectDirectory.file('gradle/publish-conventions.gradle')
 
 dependencies {
-    api platform("org.apache.groovy:groovy-bom:$groovyVersion")
+    api platform("org.apache.groovy:groovy-bom:${findProperty('groovyVersion') ?: GroovySystem.version}")
 
     constraints {
         // the build's own modules...

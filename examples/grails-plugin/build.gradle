@@ -31,7 +31,7 @@ repositories {
 }
 
 dependencies {
-    implementation "org.apache.groovy:groovy:$groovyVersion"
+    implementation "org.apache.groovy:groovy:${findProperty('groovyVersion') ?: GroovySystem.version}"
 }
 
 // The Grails compiler writes the plugin descriptor META-INF/grails-plugin.xml into the compiled classes of a

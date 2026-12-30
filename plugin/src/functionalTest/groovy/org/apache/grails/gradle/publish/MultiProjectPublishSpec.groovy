@@ -35,14 +35,18 @@ class MultiProjectPublishSpec extends GradleSpecification {
 
     static final String GROUP_PATH = 'org/grails/example'
 
-    /** layout, the directory to run in (for a nested build), and the artifact ids it publishes */
+    /** The multi-project examples: the example, the layout it shows, how it applies the plugin, and what it publishes */
     static final List<List> LAYOUTS = [
-            ['child-project-with-unrelated-parent', ['subproject1']],
-            ['multi-project-no-subproject-build-gradle-publish-all', ['subproject1', 'subproject2']],
-            ['multi-project-no-subproject-build-gradle-publish-per-project', ['subproject1']],
-            ['multi-project-parent-child-setup-per-project-child-published', ['subproject2']],
-            ['multi-project-parent-child-setup-per-project-parent-published', ['subproject1']],
-            ['multi-project-with-subproject-gradle', ['subproject2']],
+            ['child-project-with-unrelated-parent-legacy-apply', 'child-project-with-unrelated-parent', 'legacy-apply', ['subproject1']],
+            ['multi-project-no-subproject-build-gradle-publish-all', 'multi-project-no-subproject-build-gradle-publish-all', 'legacy-apply', ['subproject1', 'subproject2']],
+            ['multi-project-no-subproject-build-gradle-publish-per-project', 'multi-project-no-subproject-build-gradle-publish-per-project', 'legacy-apply', ['subproject1']],
+            ['multi-project-parent-child-setup-per-project-child-published-legacy-apply', 'multi-project-parent-child-setup-per-project-child-published', 'legacy-apply', ['subproject2']],
+            ['multi-project-parent-child-setup-per-project-parent-published-legacy-apply', 'multi-project-parent-child-setup-per-project-parent-published', 'legacy-apply', ['subproject1']],
+            ['multi-project-with-subproject-gradle-legacy-apply', 'multi-project-with-subproject-gradle', 'legacy-apply', ['subproject2']],
+            ['child-project-with-unrelated-parent-plugins-block', 'child-project-with-unrelated-parent', 'plugins-block', ['subproject1']],
+            ['multi-project-parent-child-setup-per-project-child-published-plugins-block', 'multi-project-parent-child-setup-per-project-child-published', 'plugins-block', ['subproject2']],
+            ['multi-project-parent-child-setup-per-project-parent-published-plugins-block', 'multi-project-parent-child-setup-per-project-parent-published', 'plugins-block', ['subproject1']],
+            ['multi-project-with-subproject-gradle-plugins-block', 'multi-project-with-subproject-gradle', 'plugins-block', ['subproject2']],
     ]
 
     @Shared
@@ -68,10 +72,6 @@ class MultiProjectPublishSpec extends GradleSpecification {
         keyring.parentFile.deleteDir()
     }
 
-    private static boolean exists(String style, String layout) {
-        new File("src/functionalTest/resources/publish-projects/${style}/${layout}").directory
-    }
-
     /** The artifact ids found in a repository directory */
     private static List<String> publishedModules(File repository) {
         File group = new File(repository, GROUP_PATH)
@@ -82,7 +82,7 @@ class MultiProjectPublishSpec extends GradleSpecification {
         given:
         File repository = File.createTempDir('multi-project-repository')
         toCleanup << repository
-        GradleRunner runner = setupTestResourceProject(style, layout)
+        GradleRunner runner = setupExample(example)
         runner = setGradleProperty('projectVersion', '0.0.1-SNAPSHOT', runner)
         runner = addEnvironmentVariable('MAVEN_PUBLISH_URL', repository.toURI().toString(), runner)
 
@@ -105,16 +105,14 @@ class MultiProjectPublishSpec extends GradleSpecification {
         !result.tasks*.path.any { String path -> path.endsWith(':stagePublications') && !modules.any { path == ":${it}:stagePublications" || path == ':stagePublications' } }
 
         where:
-        [style, layout, modules] << ['legacy-apply', 'plugins-block'].collectMany { String candidate ->
-            LAYOUTS.findAll { exists(candidate, it[0] as String) }.collect { [candidate, it[0], it[1]] }
-        }
+        [example, layout, style, modules] << LAYOUTS
     }
 
     def "a signed release of exactly the projects applying the plugin is staged in Nexus and closed - #style - #layout"() {
         given:
         MockNexus nexus = new MockNexus("${layout}:0.0.1").start()
         servers << nexus
-        GradleRunner runner = setupTestResourceProject(style, layout)
+        GradleRunner runner = setupExample(example)
         runner = setGradleProperty('projectVersion', '0.0.1', runner)
         runner = setGradleProperty('grailsPublishPollIntervalMillis', '50', runner)
         runner = setGradleProperty('grailsPublishTransitionTimeoutSeconds', '60', runner)
@@ -150,16 +148,14 @@ class MultiProjectPublishSpec extends GradleSpecification {
         nexus.stagingRepositoryState == 'released'
 
         where:
-        [style, layout, modules] << ['legacy-apply', 'plugins-block'].collectMany { String candidate ->
-            LAYOUTS.findAll { exists(candidate, it[0] as String) }.collect { [candidate, it[0], it[1]] }
-        }
+        [example, layout, style, modules] << LAYOUTS
     }
 
     def "one project of a build is published on its own with its own publish task - #style"() {
         given:
         File repository = File.createTempDir('multi-project-repository')
         toCleanup << repository
-        GradleRunner runner = setupTestResourceProject(style, 'multi-project-no-subproject-build-gradle-publish-all')
+        GradleRunner runner = setupExample('multi-project-no-subproject-build-gradle-publish-all')
         runner = setGradleProperty('projectVersion', '0.0.1-SNAPSHOT', runner)
         runner = addEnvironmentVariable('MAVEN_PUBLISH_URL', repository.toURI().toString(), runner)
 
@@ -193,7 +189,7 @@ class MultiProjectPublishSpec extends GradleSpecification {
         given:
         MockNexus nexus = new MockNexus('org.grails.example:subproject2:0.0.1').start()
         servers << nexus
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-all')
+        GradleRunner runner = setupExample('multi-project-no-subproject-build-gradle-publish-all')
         runner = setGradleProperty('projectVersion', '0.0.1', runner)
         runner = setGradleProperty('grailsPublishPollIntervalMillis', '50', runner)
         runner = setGradleProperty('grailsPublishTransitionTimeoutSeconds', '60', runner)
@@ -239,7 +235,7 @@ class MultiProjectPublishSpec extends GradleSpecification {
         given:
         File repository = File.createTempDir('multi-project-repository')
         toCleanup << repository
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'multiple-source-sets')
+        GradleRunner runner = setupExample('multiple-source-sets')
         runner = setGradleProperty('projectVersion', '0.0.1-SNAPSHOT', runner)
         runner = addEnvironmentVariable('MAVEN_PUBLISH_URL', repository.toURI().toString(), runner)
 
@@ -267,7 +263,7 @@ class MultiProjectPublishSpec extends GradleSpecification {
         given:
         File repository = File.createTempDir('multi-project-repository')
         toCleanup << repository
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-all')
+        GradleRunner runner = setupExample('multi-project-no-subproject-build-gradle-publish-all')
         runner = setGradleProperty('projectVersion', '0.0.1-SNAPSHOT', runner)
         runner = addEnvironmentVariable('MAVEN_PUBLISH_URL', repository.toURI().toString(), runner)
         File buildFile = new File(runner.projectDir, 'build.gradle')
@@ -296,7 +292,7 @@ tasks.register('publish') {
     }
 
     private GradleRunner snapshotOfAllSubprojects(File repository) {
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-all')
+        GradleRunner runner = setupExample('multi-project-no-subproject-build-gradle-publish-all')
         runner = setGradleProperty('projectVersion', '0.0.1-SNAPSHOT', runner)
         addEnvironmentVariable('MAVEN_PUBLISH_URL', repository.toURI().toString(), runner)
     }
@@ -597,7 +593,7 @@ project(':subproject1') {
         given:
         File repository = File.createTempDir('multi-project-repository')
         toCleanup << repository
-        GradleRunner runner = setupTestResourceProject('plugins-block', 'multi-project-with-subproject-gradle')
+        GradleRunner runner = setupExample('multi-project-with-subproject-gradle-plugins-block')
         runner = addEnvironmentVariable('MAVEN_PUBLISH_URL', repository.toURI().toString(), runner)
 
         when: 'one version is published, then another'

@@ -34,7 +34,7 @@ subprojects {
     }
 
     dependencies {
-        implementation "org.apache.groovy:groovy:$groovyVersion"
+        implementation "org.apache.groovy:groovy:${findProperty('groovyVersion') ?: GroovySystem.version}"
     }
 
     apply plugin: 'org.apache.grails.gradle.grails-publish'

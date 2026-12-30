@@ -97,11 +97,11 @@ tasks.named('cliJar', Jar) {
 }
 
 dependencies {
-    implementation "org.apache.groovy:groovy:$groovyVersion"
+    implementation "org.apache.groovy:groovy:${findProperty('groovyVersion') ?: GroovySystem.version}"
 
     // the cli tier builds on the library itself...
     cliApi project(path)
-    cliImplementation "org.apache.groovy:groovy:$groovyVersion"
+    cliImplementation "org.apache.groovy:groovy:${findProperty('groovyVersion') ?: GroovySystem.version}"
     // ...and has a dependency of its own that must not leak into the library's pom
     cliImplementation 'org.apache.commons:commons-lang3:3.17.0'
 }

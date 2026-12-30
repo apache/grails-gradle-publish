@@ -25,7 +25,9 @@ pluginManagement {
         gradlePluginPortal()
     }
     plugins {
-        id("org.apache.grails.gradle.grails-publish") version providers.gradleProperty("grailsPublishVersion").get()
+        // The version of the plugin: -PgrailsPublishVersion, or else the version of the checkout this example is part of
+        id("org.apache.grails.gradle.grails-publish") version (providers.gradleProperty("grailsPublishVersion").orNull
+            ?: Regex("(?m)^projectVersion=(.+)$").find(settingsDir.resolve("../../gradle.properties").readText())!!.groupValues[1])
     }
 }
 

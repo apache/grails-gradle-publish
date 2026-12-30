@@ -59,7 +59,7 @@ class ReleaseSigningSpec extends GradleSpecification {
         toCleanup << repository << mavenLocal
 
         and:
-        GradleRunner runner = signingRelease(setupTestResourceProject('other-artifacts', fixture))
+        GradleRunner runner = signingRelease(setupExample(fixture))
         runner = setGradleProperty('mavenPublishUrl', repository.absolutePath, runner)
         environment.each { String name, String value ->
             runner = addEnvironmentVariable(name, value, runner)
@@ -86,7 +86,7 @@ class ReleaseSigningSpec extends GradleSpecification {
         where:
         fixture                  | environment                              | sharedCoordinates | description
         'simple-project'         | [:]                                      | false             | 'one publication'
-        'additional-publication' | [:]                                      | false             | 'an additional publication'
+        'additional-publication-legacy-apply' | [:]                         | false             | 'an additional publication'
         'gradle-plugin-project'  | [:]                                      | false             | 'Gradle plugin project, java-gradle-plugin applied last'
         'gradle-plugin-project'  | [APPLY_JAVA_GRADLE_PLUGIN_FIRST: 'true'] | false             | 'Gradle plugin project, java-gradle-plugin applied first'
         'gradle-plugin-project'  | [PUBLISH_SHARED_ARTIFACTS: 'true']       | true              | 'publications sharing artifacts'
@@ -105,7 +105,7 @@ class ReleaseSigningSpec extends GradleSpecification {
         toCleanup << repository
 
         and:
-        GradleRunner runner = signingRelease(setupTestResourceProject('other-artifacts', 'grails-plugin-project'))
+        GradleRunner runner = signingRelease(setupExample('grails-plugin-project'))
         runner = setGradleProperty('mavenPublishUrl', repository.absolutePath, runner)
 
         and: 'the grails-plugin.xml exists: without the Grails plugin Gradle plugin, it is only published when it does at configuration time'
@@ -129,7 +129,7 @@ class ReleaseSigningSpec extends GradleSpecification {
         toCleanup << repository
 
         and:
-        GradleRunner runner = signingRelease(setupTestResourceProject('other-artifacts', 'grails-plugin-descriptor'))
+        GradleRunner runner = signingRelease(setupExample('grails-plugin-descriptor'))
         runner = setGradleProperty('mavenPublishUrl', repository.absolutePath, runner)
 
         when: 'publishing without having compiled anything before'

@@ -31,7 +31,7 @@ repositories {
 }
 
 dependencies {
-    implementation "org.apache.groovy:groovy:$groovyVersion"
+    implementation "org.apache.groovy:groovy:${findProperty('groovyVersion') ?: GroovySystem.version}"
     // project dependencies are published with the version of the referenced project
     api project(':core')
 }

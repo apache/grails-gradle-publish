@@ -24,7 +24,7 @@ plugins {
 }
 
 val projectVersion = providers.gradleProperty("projectVersion").get()
-val groovyVersion = providers.gradleProperty("groovyVersion").get()
+val groovyVersion = providers.gradleProperty("groovyVersion").getOrElse(groovy.lang.GroovySystem.getVersion())
 
 version = projectVersion
 group = "org.grails.example"

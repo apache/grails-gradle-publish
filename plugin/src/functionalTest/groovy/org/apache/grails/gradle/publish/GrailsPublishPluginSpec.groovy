@@ -44,7 +44,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - snapshot - maven publish - legacy-apply - multi-project-no-subproject-build-gradle-publish-all"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-all')
+        GradleRunner runner = setupExample('multi-project-no-subproject-build-gradle-publish-all')
 
         when:
         def result = executeTask("assemble", ["--info"], runner)
@@ -63,7 +63,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - snapshot - maven publish - legacy-apply - multi-project-no-subproject-build-gradle-publish-per-project"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-per-project')
+        GradleRunner runner = setupExample('multi-project-no-subproject-build-gradle-publish-per-project')
 
         when:
         def result = executeTask("assemble", runner)
@@ -77,7 +77,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - snapshot - maven publish - legacy-apply - multi-project-parent-child-setup-per-project-parent-published"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-parent-child-setup-per-project-parent-published')
+        GradleRunner runner = setupExample('multi-project-parent-child-setup-per-project-parent-published-legacy-apply')
 
         when:
         def result = executeTask("assemble", runner)
@@ -91,7 +91,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - snapshot - maven publish - legacy-apply - child-project-with-unrelated-parent - eval parent"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'child-project-with-unrelated-parent')
+        GradleRunner runner = setupExample('child-project-with-unrelated-parent-legacy-apply')
 
         when:
         def result = executeTask("assemble", runner)
@@ -105,7 +105,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - snapshot - maven publish - legacy-apply - child-project-with-unrelated-parent - eval child"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'child-project-with-unrelated-parent', 'otherProject')
+        GradleRunner runner = setupExample('child-project-with-unrelated-parent-legacy-apply', 'otherProject')
 
         when:
         def result = executeTask("assemble", runner)
@@ -119,7 +119,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - snapshot - maven publish - legacy-apply - multi-project-parent-child-setup-per-project-child-published"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-parent-child-setup-per-project-child-published')
+        GradleRunner runner = setupExample('multi-project-parent-child-setup-per-project-child-published-legacy-apply')
 
         when:
         def result = executeTask("assemble", runner)
@@ -133,7 +133,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - snapshot - maven publish - legacy-apply - multi-project-with-subproject-gradle"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-with-subproject-gradle')
+        GradleRunner runner = setupExample('multi-project-with-subproject-gradle-legacy-apply')
 
         when:
         def result = executeTask("assemble", runner)
@@ -147,7 +147,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - snapshot - maven publish - plugins-block - multi-project-parent-child-setup-per-project-parent-published"() {
         given:
-        GradleRunner runner = setupTestResourceProject('plugins-block', 'multi-project-parent-child-setup-per-project-parent-published')
+        GradleRunner runner = setupExample('multi-project-parent-child-setup-per-project-parent-published-plugins-block')
 
         when:
         def result = executeTask("assemble", runner)
@@ -162,7 +162,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - snapshot - maven publish - plugins-block - child-project-with-unrelated-parent - eval parent"() {
         given:
-        GradleRunner runner = setupTestResourceProject('plugins-block', 'child-project-with-unrelated-parent')
+        GradleRunner runner = setupExample('child-project-with-unrelated-parent-plugins-block')
 
         when:
         def result = executeTask("assemble", runner)
@@ -177,7 +177,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - snapshot - maven publish - plugins-block - child-project-with-unrelated-parent - eval child"() {
         given:
-        GradleRunner runner = setupTestResourceProject('plugins-block', 'child-project-with-unrelated-parent', 'otherProject')
+        GradleRunner runner = setupExample('child-project-with-unrelated-parent-plugins-block', 'otherProject')
 
         when:
         def result = executeTask("assemble", runner)
@@ -192,7 +192,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - snapshot - maven publish - plugins-block - multi-project-parent-child-setup-per-project-child-published"() {
         given:
-        GradleRunner runner = setupTestResourceProject('plugins-block', 'multi-project-parent-child-setup-per-project-child-published')
+        GradleRunner runner = setupExample('multi-project-parent-child-setup-per-project-child-published-plugins-block')
 
         when:
         def result = executeTask("assemble", runner)
@@ -206,7 +206,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - snapshot - maven publish - plugins-block - multi-project-with-subproject-gradle"() {
         given:
-        GradleRunner runner = setupTestResourceProject('plugins-block', 'multi-project-with-subproject-gradle')
+        GradleRunner runner = setupExample('multi-project-with-subproject-gradle-plugins-block')
 
         when:
         def result = executeTask("assemble", runner)
@@ -220,7 +220,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - milestone - maven publish - legacy-apply - multi-project-no-subproject-build-gradle-publish-all"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-all')
+        GradleRunner runner = setupExample('multi-project-no-subproject-build-gradle-publish-all')
 
         setGradleProperty(
                 "projectVersion",
@@ -240,7 +240,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - milestone - maven publish - legacy-apply - multi-project-no-subproject-build-gradle-publish-per-project"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-per-project')
+        GradleRunner runner = setupExample('multi-project-no-subproject-build-gradle-publish-per-project')
 
         setGradleProperty(
                 "projectVersion",
@@ -260,7 +260,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - milestone - maven publish - legacy-apply - multi-project-parent-child-setup-per-project-parent-published"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-parent-child-setup-per-project-parent-published')
+        GradleRunner runner = setupExample('multi-project-parent-child-setup-per-project-parent-published-legacy-apply')
 
         setGradleProperty(
                 "projectVersion",
@@ -280,7 +280,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - milestone - maven publish - legacy-apply - child-project-with-unrelated-parent - eval parent"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'child-project-with-unrelated-parent')
+        GradleRunner runner = setupExample('child-project-with-unrelated-parent-legacy-apply')
 
         setGradleProperty(
                 "projectVersion",
@@ -300,7 +300,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - milestone - maven publish - legacy-apply - child-project-with-unrelated-parent - eval child"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'child-project-with-unrelated-parent', 'otherProject')
+        GradleRunner runner = setupExample('child-project-with-unrelated-parent-legacy-apply', 'otherProject')
 
         setGradleProperty(
                 "projectVersion",
@@ -320,7 +320,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - milestone - maven publish - legacy-apply - multi-project-parent-child-setup-per-project-child-published"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-parent-child-setup-per-project-child-published')
+        GradleRunner runner = setupExample('multi-project-parent-child-setup-per-project-child-published-legacy-apply')
 
         setGradleProperty(
                 "projectVersion",
@@ -340,7 +340,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - milestone - maven publish - legacy-apply - multi-project-with-subproject-gradle"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-with-subproject-gradle')
+        GradleRunner runner = setupExample('multi-project-with-subproject-gradle-legacy-apply')
 
         setGradleProperty(
                 "projectVersion",
@@ -360,7 +360,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - milestone - maven publish - plugins-block - multi-project-parent-child-setup-per-project-parent-published"() {
         given:
-        GradleRunner runner = setupTestResourceProject('plugins-block', 'multi-project-parent-child-setup-per-project-parent-published')
+        GradleRunner runner = setupExample('multi-project-parent-child-setup-per-project-parent-published-plugins-block')
 
         setGradleProperty(
                 "projectVersion",
@@ -380,7 +380,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - milestone - maven publish - plugins-block - child-project-with-unrelated-parent - eval parent"() {
         given:
-        GradleRunner runner = setupTestResourceProject('plugins-block', 'child-project-with-unrelated-parent')
+        GradleRunner runner = setupExample('child-project-with-unrelated-parent-plugins-block')
 
         setGradleProperty(
                 "projectVersion",
@@ -400,7 +400,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - milestone - maven publish - plugins-block - child-project-with-unrelated-parent - eval child"() {
         given:
-        GradleRunner runner = setupTestResourceProject('plugins-block', 'child-project-with-unrelated-parent', 'otherProject')
+        GradleRunner runner = setupExample('child-project-with-unrelated-parent-plugins-block', 'otherProject')
 
         setGradleProperty(
                 "projectVersion",
@@ -420,7 +420,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - milestone - maven publish - plugins-block - multi-project-parent-child-setup-per-project-child-published"() {
         given:
-        GradleRunner runner = setupTestResourceProject('plugins-block', 'multi-project-parent-child-setup-per-project-child-published')
+        GradleRunner runner = setupExample('multi-project-parent-child-setup-per-project-child-published-plugins-block')
 
         setGradleProperty(
                 "projectVersion",
@@ -440,7 +440,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "gradle config works when not publishing - milestone - maven publish - plugins-block - multi-project-with-subproject-gradle"() {
         given:
-        GradleRunner runner = setupTestResourceProject('plugins-block', 'multi-project-with-subproject-gradle')
+        GradleRunner runner = setupExample('multi-project-with-subproject-gradle-plugins-block')
 
         setGradleProperty(
                 "projectVersion",
@@ -460,7 +460,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "a project that sets its version after applying the plugin is published by the version it ends up with - #description (Isolated Projects: #isolatedProjects)"() {
         given: 'a project applying the plugin in its plugins block, released with MAVEN_PUBLISH, which works with Isolated Projects'
-        var runner = setGradleProperty('projectVersion', projectVersion, setupTestResourceProject('plugins-block', 'child-project-with-unrelated-parent'))
+        var runner = setGradleProperty('projectVersion', projectVersion, setupExample('child-project-with-unrelated-parent-plugins-block'))
         runner = setGradleProperty('releasePublishType', 'MAVEN_PUBLISH', runner)
         final buildFile = new File(runner.projectDir, 'build.gradle')
         buildFile.text = buildFile.text.replace('version = projectVersion', versionAssignment)
@@ -487,7 +487,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "a project that never sets its version is not published as unspecified - #description (Isolated Projects: #isolatedProjects)"() {
         given: 'a project that has the projectVersion property, but never sets its version'
-        var runner = setGradleProperty('projectVersion', projectVersion, setupTestResourceProject('plugins-block', 'child-project-with-unrelated-parent'))
+        var runner = setGradleProperty('projectVersion', projectVersion, setupExample('child-project-with-unrelated-parent-plugins-block'))
         runner = setGradleProperty('releasePublishType', 'MAVEN_PUBLISH', runner)
         if (releaseVariable != null) {
             runner = addEnvironmentVariable('GRAILS_PUBLISH_RELEASE', releaseVariable, runner)
@@ -627,7 +627,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "project with environment variable based snapshot or release detection - is snapshot"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-all')
+        GradleRunner runner = setupExample('multi-project-no-subproject-build-gradle-publish-all')
 
         runner = setGradleProperty("projectVersion", "0.0.1-M1", runner)
         runner = addEnvironmentVariable("GRAILS_PUBLISH_RELEASE", "false", runner)
@@ -647,7 +647,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "project with environment variable based snapshot or release detection - is release"() {
         given:
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-all')
+        GradleRunner runner = setupExample('multi-project-no-subproject-build-gradle-publish-all')
 
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
         runner = addEnvironmentVariable("GRAILS_PUBLISH_RELEASE", "true", runner)
@@ -667,7 +667,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "a release of several projects says once, not for each project, how it is signed - #description"() {
         given: 'a build publishing two projects'
-        GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-all')
+        GradleRunner runner = setupExample('multi-project-no-subproject-build-gradle-publish-all')
         runner = setGradleProperty('projectVersion', '0.0.1', runner)
         environment.each { String name, String value ->
             runner = addEnvironmentVariable(name, value, runner)
@@ -690,7 +690,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
     def "a single project with Isolated Projects enabled logs how it is released - #description"() {
         given: 'a single project, since a build of several projects cannot apply the plugin with Isolated Projects'
-        var runner = setGradleProperty('projectVersion', '0.0.1', setupTestResourceProject('other-artifacts', 'simple-project'))
+        var runner = setGradleProperty('projectVersion', '0.0.1', setupExample('simple-project'))
         gradleProperties.each { String name, String value ->
             runner = setGradleProperty(name, value, runner)
         }
@@ -717,7 +717,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'organization')
+        GradleRunner runner = setupExample('organization')
 
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
@@ -772,7 +772,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'simple-project')
+        GradleRunner runner = setupExample('simple-project')
 
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
@@ -839,7 +839,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'java-already-configured')
+        GradleRunner runner = setupExample('java-already-configured')
 
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
@@ -885,7 +885,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'groovy-doc-disabled')
+        GradleRunner runner = setupExample('groovy-doc-disabled')
 
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
@@ -905,7 +905,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'java-only-project')
+        GradleRunner runner = setupExample('java-only-project')
 
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
@@ -947,7 +947,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'non-groovy-java-sources-included')
+        GradleRunner runner = setupExample('non-groovy-java-sources-included')
 
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
@@ -991,7 +991,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'multi-project-plugins-applied-child')
+        GradleRunner runner = setupExample('multi-project-plugins-applied-child')
 
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
@@ -1043,7 +1043,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'multi-project-plugins-applied-parent')
+        GradleRunner runner = setupExample('multi-project-plugins-applied-parent')
 
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
@@ -1095,7 +1095,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'explicit-jar-creation-without-gradle-assistance')
+        GradleRunner runner = setupExample('explicit-jar-creation-without-gradle-assistance')
 
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
@@ -1141,7 +1141,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'groovy-only-project')
+        GradleRunner runner = setupExample('groovy-only-project')
 
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
@@ -1183,7 +1183,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'stale-javadoc-output')
+        GradleRunner runner = setupExample('stale-javadoc-output')
 
         and: 'the disabled javadoc task\'s destination directory still holds output from an earlier build'
         String staleMarker = 'stale javadoc left behind by an earlier build'
@@ -1230,7 +1230,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'stale-javadoc-output')
+        GradleRunner runner = setupExample('stale-javadoc-output')
         new File(runner.projectDir, 'build.gradle') << """
 
 tasks.named('javadoc', Javadoc) {
@@ -1268,7 +1268,7 @@ tasks.named('javadoc', Javadoc) {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'java-already-configured')
+        GradleRunner runner = setupExample('java-already-configured')
 
         and: 'output an earlier build left in the disabled javadoc task\'s destination directory'
         String staleMarker = 'stale javadoc left behind by an earlier build'
@@ -1305,7 +1305,7 @@ tasks.named('javadoc', Javadoc) {
 
     def "assemble builds the javadoc jar for a groovy project"() {
         given:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'stale-javadoc-output')
+        GradleRunner runner = setupExample('stale-javadoc-output')
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
 
         when:
@@ -1328,7 +1328,7 @@ tasks.named('javadoc', Javadoc) {
 
     def "testSourcesJar is compatible with the configuration cache"() {
         given:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'test-sources')
+        GradleRunner runner = setupExample('test-sources-legacy-apply')
 
         when:
         def result = executeTask("testSourcesJar", runner)
@@ -1351,7 +1351,7 @@ tasks.named('javadoc', Javadoc) {
         toCleanup << repository
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'platform-managed-versions')
+        GradleRunner runner = setupExample('platform-managed-versions')
         runner = setGradleProperty("mavenPublishUrl", repository.absolutePath, runner)
         runner = addEnvironmentVariable("GRAILS_PUBLISH_RELEASE", "false", runner)
         String groovyVersion = System.getProperty('groovyVersion')
@@ -1416,7 +1416,7 @@ tasks.named('javadoc', Javadoc) {
         toCleanup << repository << lateRepository
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'platform-managed-versions')
+        GradleRunner runner = setupExample('platform-managed-versions')
         runner = setGradleProperty("mavenPublishUrl", repository.absolutePath, runner)
         runner = setGradleProperty("lateRepositoryUrl", lateRepository.toURI().toString(), runner)
         runner = addEnvironmentVariable("GRAILS_PUBLISH_RELEASE", "false", runner)
@@ -1456,7 +1456,7 @@ tasks.named('javadoc', Javadoc) {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'properties-from-parent-project')
+        GradleRunner runner = setupExample('properties-from-parent-project')
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
         runner = addEnvironmentVariable("GRAILS_PUBLISH_RELEASE", "false", runner)
 
@@ -1474,7 +1474,7 @@ tasks.named('javadoc', Javadoc) {
 
     def "a publish type set only on a parent project is used, with a warning"() {
         given:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'properties-from-parent-project')
+        GradleRunner runner = setupExample('properties-from-parent-project')
         runner = addEnvironmentVariable("SET_PUBLISH_TYPE_ON_PARENT", "true", runner)
 
         when: 'the task that uploads is set up, without running it'
@@ -1491,7 +1491,7 @@ tasks.named('javadoc', Javadoc) {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'gradle-plugin-project')
+        GradleRunner runner = setupExample('gradle-plugin-project')
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
         runner = addEnvironmentVariable("GRAILS_PUBLISH_RELEASE", "false", runner)
         if (javaGradlePluginFirst) {
@@ -1522,7 +1522,7 @@ tasks.named('javadoc', Javadoc) {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'gradle-plugin-project')
+        GradleRunner runner = setupExample('gradle-plugin-project')
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
         runner = addEnvironmentVariable("GRAILS_PUBLISH_RELEASE", "false", runner)
 
@@ -1548,7 +1548,7 @@ grailsPublish {
 
     def "a gradle plugin project fails clearly when it declares an additional publication"() {
         given:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'gradle-plugin-project')
+        GradleRunner runner = setupExample('gradle-plugin-project')
         new File(runner.projectDir, 'build.gradle') << """
 grailsPublish {
     additionalPublication('cli') {
@@ -1566,7 +1566,7 @@ grailsPublish {
 
     def "a publication created by the build with the same name is not reused"() {
         given:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'simple-project')
+        GradleRunner runner = setupExample('simple-project')
         new File(runner.projectDir, 'build.gradle') << """
 publishing {
     publications {
@@ -1586,7 +1586,7 @@ publishing {
 
     def "publishing the grails-plugin.xml does not compile the tests"() {
         given:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'grails-plugin-project')
+        GradleRunner runner = setupExample('grails-plugin-project')
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
         runner = addEnvironmentVariable("GRAILS_PUBLISH_RELEASE", "false", runner)
 
@@ -1611,7 +1611,7 @@ publishing {
         given:
         File mavenLocal = File.createTempDir("own-install")
         toCleanup << mavenLocal
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'simple-project')
+        GradleRunner runner = setupExample('simple-project')
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
         new File(runner.projectDir, 'build.gradle') << """
 tasks.register('install') {
@@ -1630,7 +1630,7 @@ tasks.register('install') {
 
     def "a publish type set on the root project is the one a subproject published on its own uploads with"() {
         given:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'properties-from-parent-project')
+        GradleRunner runner = setupExample('properties-from-parent-project')
         runner = addEnvironmentVariable("SET_PUBLISH_TYPE_ON_PARENT", "true", runner)
 
         when: 'the subproject is published without the Nexus snapshot repository being configured'
@@ -1643,7 +1643,7 @@ tasks.register('install') {
 
     def "a task depending on every jar of the project does not compile the tests"() {
         given:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'simple-project')
+        GradleRunner runner = setupExample('simple-project')
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
 
         and: 'a test class, and a task depending on the jars, as the checksum tasks of grails-core do'
@@ -1669,7 +1669,7 @@ tasks.register('allJars') {
 
     def "the tests are compiled and packaged when the test sources are published"() {
         given:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'test-sources')
+        GradleRunner runner = setupExample('test-sources-legacy-apply')
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
 
         when:
@@ -1687,7 +1687,7 @@ tasks.register('allJars') {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'gradle-plugin-project')
+        GradleRunner runner = setupExample('gradle-plugin-project')
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
         runner = addEnvironmentVariable("GRAILS_PUBLISH_RELEASE", "false", runner)
         new File(runner.projectDir, 'build.gradle') << """
@@ -1709,7 +1709,7 @@ gradlePlugin {
 
     def "a Nexus URL set on a parent project does not fail a build publishing with Maven"() {
         given: 'a snapshot with the default publish type, which publishes with Maven'
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'properties-from-parent-project')
+        GradleRunner runner = setupExample('properties-from-parent-project')
         new File(runner.projectDir, 'build.gradle') << """
 ext.nexusPublishUrl = 'https://nexus.example.invalid/service/local/'
 """

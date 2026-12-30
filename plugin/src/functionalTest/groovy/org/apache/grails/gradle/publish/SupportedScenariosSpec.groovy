@@ -65,18 +65,11 @@ class SupportedScenariosSpec extends Specification {
         and: 'the README lists it'
         examplesReadme.contains("[${example}](${example})")
 
+        and: 'it has a README of its own, saying what it shows'
+        Files.isRegularFile(EXAMPLES_DIR.resolve(example).resolve('README.md'))
+
         where:
         example << directories(EXAMPLES_DIR)
-    }
-
-    def 'every project layout of the test resources is used by a functional test - #style/#layout'() {
-        expect:
-        functionalTests.contains("'${layout}'")
-
-        where:
-        [style, layout] << ['legacy-apply', 'plugins-block', 'other-artifacts'].collectMany { String candidate ->
-            directories(PLUGIN_DIR.resolve("src/functionalTest/resources/publish-projects/${candidate}")).collect { [candidate, it] }
-        }
     }
 
     def 'every publish type is published to end to end, as a snapshot and as a release, and documented - #type'() {

@@ -37,7 +37,7 @@ javaPlatform {
 }
 
 dependencies {
-    api platform("org.apache.groovy:groovy-bom:$groovyVersion")
+    api platform("org.apache.groovy:groovy-bom:${findProperty('groovyVersion') ?: GroovySystem.version}")
 
     constraints {
         api 'org.apache.commons:commons-lang3:3.17.0'
@@ -57,7 +57,7 @@ grailsPublish {
     // The generated pom can be post-processed; here the Groovy version is exposed as a Maven property. The closure runs
     // when the pom is generated, where the configuration cache gives it no access to the project, so the version is
     // read beforehand into a local variable
-    String bomGroovyVersion = groovyVersion
+    String bomGroovyVersion = findProperty('groovyVersion') ?: GroovySystem.version
     pomCustomization = { xml ->
         def root = xml.asNode()
         def properties = root.properties ? root.properties[0] : root.appendNode('properties')

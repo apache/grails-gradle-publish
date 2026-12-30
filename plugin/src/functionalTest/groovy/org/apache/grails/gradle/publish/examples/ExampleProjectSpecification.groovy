@@ -32,23 +32,20 @@ import java.util.regex.Pattern
 
 /**
  * Base class for the specifications that run the example projects under {@code examples/} at the root of this
- * repository. Each example is copied to a scratch directory, and an init script points its {@code pluginManagement}
- * at the freshly built plugin, so the examples stay real, self-contained projects that resolve the plugin from
- * {@code mavenLocal()} when run by hand.
+ * repository against mock repository servers. Each example is copied to a scratch directory, and an init script of
+ * the test kit (see {@link GradleSpecification}) points it at the freshly built plugin, so the examples stay real,
+ * self-contained projects that resolve the plugin from {@code mavenLocal()} when run by hand.
  */
 abstract class ExampleProjectSpecification extends GradleSpecification {
 
     /** The coordinates every example publishes under */
     static final String EXAMPLE_GROUP_PATH = 'org/grails/example'
 
-    static final Path EXAMPLES_DIR = Path.of(Objects.requireNonNull(System.getProperty('examplesDir'), 'examplesDir system property'))
-
     List<File> toCleanup = []
 
     /** JVM system property arguments added to every build of the feature, e.g. the trust store of a {@link MockNexus} */
     List<String> systemPropertyArguments = []
 
-    private Path initScript
     private final List<MockRepositoryServer> servers = []
 
     void cleanup() {
@@ -92,25 +89,6 @@ abstract class ExampleProjectSpecification extends GradleSpecification {
                 setGradleProperty('grailsPublishPollIntervalMillis', '50', setGradleProperty('grailsPublishRetryDelayMillis', '50', runner)))
     }
 
-    /**
-     * Copies the named example (without any leftover build output) and returns a runner rooted at it.
-     */
-    protected GradleRunner setupExample(String exampleName) {
-        Path source = EXAMPLES_DIR.resolve(exampleName)
-        if (!Files.isDirectory(source)) {
-            throw new IllegalArgumentException("No example named `$exampleName` exists under $EXAMPLES_DIR")
-        }
-        Path destination = createProjectDir(exampleName)
-        FileUtils.copyDirectory(source.toFile(), destination.toFile(), { File file ->
-            !(file.directory && file.name in ['build', '.gradle'])
-        } as FileFilter)
-
-        initScript = createProjectDir('init-scripts').resolve('local-plugin.init.gradle')
-        initScript.toFile().text = initScriptText(pluginRepository.toUri().toString())
-
-        setupProject(destination)
-    }
-
     /** The repository the plugin under test was published to by this build */
     protected static Path getPluginRepository() {
         Path.of(Objects.requireNonNull(System.getProperty('localMavenPath'), 'localMavenPath system property'))
@@ -152,7 +130,7 @@ abstract class ExampleProjectSpecification extends GradleSpecification {
 
     private List<String> commonArguments(List<String> arguments) {
         // fail on deprecation warnings, so that anything removed in the next major Gradle version is caught early
-        List<String> all = ['--stacktrace', '--warning-mode=fail', '--init-script', initScript.toAbsolutePath().toString()]
+        List<String> all = ['--stacktrace', '--warning-mode=fail']
         all.addAll(systemPropertyArguments)
         all.addAll(arguments)
         all

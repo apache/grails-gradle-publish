@@ -45,7 +45,7 @@ class AdditionalPublicationSpec extends GradleSpecification {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'additional-publication')
+        GradleRunner runner = setupExample('additional-publication-legacy-apply')
 
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
@@ -141,7 +141,7 @@ class AdditionalPublicationSpec extends GradleSpecification {
 
     def "additional publication fails when its component contains class or resource directories"() {
         given:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'additional-publication')
+        GradleRunner runner = setupExample('additional-publication-legacy-apply')
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
 
         and: 'the component keeps the directory variants'
@@ -170,7 +170,7 @@ class AdditionalPublicationSpec extends GradleSpecification {
         toCleanup << tempDir
 
         and:
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'additional-publication')
+        GradleRunner runner = setupExample('additional-publication-legacy-apply')
         runner = setGradleProperty("projectVersion", "0.0.1-SNAPSHOT", runner)
         runner = setGradleProperty("mavenPublishUrl", tempDir.toPath().toAbsolutePath().toString(), runner)
         runner = addEnvironmentVariable("GRAILS_PUBLISH_RELEASE", "false", runner)

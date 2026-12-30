@@ -92,11 +92,7 @@ tasks.named('functionalTest').configure { Test it ->
     it.systemProperty('grailsGradlePluginVersion', project.version)
     it.systemProperty('groovyVersion', functionTestGroovyVersion)
 
-    it.inputs.dir(project.layout.projectDirectory.dir('src/functionalTest/resources/publish-projects'))
-            .withPathSensitivity(PathSensitivity.RELATIVE)
-            .withPropertyName('example-gradle-projects')
-
-    // the example projects under examples/ are also run by the functional tests
+    // the example projects under examples/ are what the functional tests run
     def examplesDir = rootProject.layout.projectDirectory.dir('examples')
     it.systemProperty('examplesDir', examplesDir.asFile.absolutePath)
     it.inputs.files(examplesDir.asFileTree.matching { exclude '**/build/**', '**/.gradle/**' })

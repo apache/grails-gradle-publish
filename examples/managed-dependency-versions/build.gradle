@@ -45,7 +45,7 @@ dependencyManagement {
 
 dependencies {
     // managed by a Gradle platform
-    implementation platform("org.apache.groovy:groovy-bom:$groovyVersion")
+    implementation platform("org.apache.groovy:groovy-bom:${findProperty('groovyVersion') ?: GroovySystem.version}")
     implementation 'org.apache.groovy:groovy'
 
     // managed by the Spring Boot BOM through the dependency management plugin

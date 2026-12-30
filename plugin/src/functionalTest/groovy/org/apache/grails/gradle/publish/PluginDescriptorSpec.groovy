@@ -37,7 +37,7 @@ class PluginDescriptorSpec extends GradleSpecification {
         given: 'a project applying the Grails plugin Gradle plugin, whose compiler writes META-INF/grails-plugin.xml'
         File repository = File.createTempDir('grails-plugin-descriptor')
         toCleanup << repository
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'grails-plugin-descriptor')
+        GradleRunner runner = setupExample('grails-plugin-descriptor')
         runner = setGradleProperty('mavenPublishUrl', repository.absolutePath, runner)
         runner = addEnvironmentVariable('GRAILS_PUBLISH_RELEASE', 'false', runner)
 
@@ -57,7 +57,7 @@ class PluginDescriptorSpec extends GradleSpecification {
         given: 'the same project with its *GrailsPlugin class renamed, so the compiler writes no descriptor'
         File repository = File.createTempDir('grails-plugin-descriptor')
         toCleanup << repository
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'grails-plugin-descriptor')
+        GradleRunner runner = setupExample('grails-plugin-descriptor')
         File pluginClass = new File(runner.projectDir, 'src/main/groovy/org/grails/example/DescriptorGrailsPlugin.groovy')
         File library = new File(pluginClass.parentFile, 'DescriptorLibrary.groovy')
         library.text = pluginClass.text.replace('class DescriptorGrailsPlugin', 'class DescriptorLibrary')

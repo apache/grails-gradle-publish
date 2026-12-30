@@ -470,7 +470,7 @@ components.java.withVariantsFromConfiguration(configurations.cliRuntimeElements)
 
 // expose the cli variants as their own component named `cli`
 // (requires a small plugin class to inject SoftwareComponentFactory — see
-// plugin/src/functionalTest/resources/publish-projects/other-artifacts/additional-publication)
+// examples/additional-publication)
 // cliComponent.addVariantsFromConfiguration(configurations.cliApiElements) {
 //     if (isDirectoryVariant(it)) { it.skip() } else { it.mapToMavenScope('compile') }
 // }

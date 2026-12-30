@@ -45,6 +45,28 @@ abstract class GradleSpecification extends Specification {
             org.gradle.configuration-cache=true
             org.gradle.configuration-cache.problems=fail
             '''.stripIndent()
+        // Every build resolves the plugin under test from the repository this build published it to: the examples
+        // name the local Maven repository, which is where someone running one by hand publishes the plugin first
+        Path initScripts = Files.createDirectories(testKitDirectory.resolve('init.d'))
+        String pluginRepository = Path.of(System.getProperty('localMavenPath')).toUri().toString()
+        initScripts.resolve('plugin-under-test.init.gradle').toFile().text = """\
+            beforeSettings { settings ->
+                settings.pluginManagement.repositories {
+                    maven {
+                        name = 'PluginUnderTest'
+                        url = uri('${pluginRepository}')
+                    }
+                }
+            }
+            gradle.lifecycle.beforeProject { project ->
+                project.buildscript.repositories {
+                    maven {
+                        name = 'PluginUnderTest'
+                        url = project.uri('${pluginRepository}')
+                    }
+                }
+            }
+            """.stripIndent()
         gradleRunner = GradleRunner.create()
                 .withPluginClasspath()
                 .withTestKitDir(testKitDirectory.toFile())
@@ -60,6 +82,12 @@ abstract class GradleSpecification extends Specification {
 
         gradleRunner = setGradleProperty(
                 "grailsGradlePluginVersion",
+                System.getProperty("grailsGradlePluginVersion"),
+                gradleRunner
+        )
+
+        gradleRunner = setGradleProperty(
+                "grailsPublishVersion",
                 System.getProperty("grailsGradlePluginVersion"),
                 gradleRunner
         )
@@ -101,16 +129,24 @@ abstract class GradleSpecification extends Specification {
         FileUtils.deleteQuietly(basePath.toFile())
     }
 
-    protected GradleRunner setupTestResourceProject(String type, String projectName, String nestedProject = null) {
-        Objects.requireNonNull(projectName, "projectName must not be null")
+    /** The example projects at the root of this repository, which the functional tests run */
+    static final Path EXAMPLES_DIR = Path.of(Objects.requireNonNull(System.getProperty('examplesDir'), 'examplesDir system property'))
 
-        Path destinationDir = basePath.resolve(type)
-        Files.createDirectories(destinationDir)
+    /**
+     * Copies the named example (without any leftover build output) and returns a runner rooted at it, or at a build
+     * nested in it.
+     */
+    protected GradleRunner setupExample(String exampleName, String nestedBuild = null) {
+        Path source = EXAMPLES_DIR.resolve(exampleName)
+        if (!Files.isDirectory(source)) {
+            throw new IllegalArgumentException("No example named `$exampleName` exists under $EXAMPLES_DIR")
+        }
+        Path destination = createProjectDir(exampleName)
+        FileUtils.copyDirectory(source.toFile(), destination.toFile(), { File file ->
+            !(file.directory && file.name in ['build', '.gradle'])
+        } as FileFilter)
 
-        Path sourceProjectDir = Path.of("src/functionalTest/resources/publish-projects/$type/$projectName")
-        FileUtils.copyDirectoryToDirectory(sourceProjectDir.toFile(), destinationDir.toFile())
-
-        setupProject(destinationDir.resolve(projectName).resolve(nestedProject ?: '.'))
+        setupProject(destination.resolve(nestedBuild ?: '.'))
     }
 
     protected GradleRunner setupProject(Path projectDirectory) {
