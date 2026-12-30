@@ -32,7 +32,12 @@ dependencies {
     compileOnly platform("org.apache.groovy:groovy-bom:${GroovySystem.version}")
     compileOnly 'org.apache.groovy:groovy'
 
-    implementation "io.github.gradle-nexus:publish-plugin:$gradleNexusPublishPluginVersion"
+    compileOnly 'org.apache.groovy:groovy-json'
+
+    // reads, merges and writes maven-metadata.xml with Maven's own model
+    implementation "org.apache.maven:maven-repository-metadata:$mavenVersion"
+    // reads the staged poms with Maven's own model, to check them before a release is uploaded to Maven Central
+    implementation "org.apache.maven:maven-model:$mavenVersion"
 }
 
 gradlePlugin {
@@ -46,6 +51,12 @@ gradlePlugin {
             description = 'A plugin to assist in publishing Grails related artifacts to different repository types'
             id = 'org.apache.grails.gradle.grails-publish'
             implementationClass = 'org.apache.grails.gradle.publish.GrailsPublishGradlePlugin'
+        }
+        grailsPublishRoot {
+            displayName = 'Apache Grails - Gradle Plugin - Grails Publish (root project)'
+            description = 'The build wide tasks of the Grails Publish plugin: upload, release and drop what the projects of a build staged'
+            id = 'org.apache.grails.gradle.grails-publish-root'
+            implementationClass = 'org.apache.grails.gradle.publish.GrailsPublishRootPlugin'
         }
     }
 }

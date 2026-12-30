@@ -46,7 +46,7 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         then:
         result.task(':javadoc').outcome == TaskOutcome.SUCCESS
         result.task(':groovydoc') == null
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
 
         and:
         Path module = moduleDirectory(repository, 'java-library', VERSION)
@@ -69,7 +69,7 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         BuildResult result = run(runner, 'publish')
 
         then:
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
 
         and:
         Path module = moduleDirectory(repository, 'kotlin-dsl', VERSION)
@@ -95,9 +95,9 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         BuildResult result = run(runner, 'publish')
 
         then: 'each subproject publishes; the root has nothing to publish'
-        result.task(':core:publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':web:publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':publishMavenPublicationToMavenRepository') == null
+        result.task(':core:publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':web:publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository') == null
 
         and:
         Path core = moduleDirectory(repository, 'core', VERSION)
@@ -122,7 +122,7 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         aggregate.task(':publishAllPublicationsToTestCaseMavenRepoRepository').outcome == TaskOutcome.SUCCESS
         aggregate.task(':core:publishAllPublicationsToTestCaseMavenRepoRepository').outcome == TaskOutcome.SUCCESS
         aggregate.task(':web:publishAllPublicationsToTestCaseMavenRepoRepository').outcome == TaskOutcome.SUCCESS
-        aggregate.task(':core:publishMavenPublicationToMavenRepository') == null
+        aggregate.task(':core:publishMavenPublicationToGrailsStagingRepository') == null
     }
 
     def "multi-project-per-subproject: subprojects applying the plugin themselves publish a snapshot"() {
@@ -135,9 +135,8 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         BuildResult result = run(runner, 'publish')
 
         then:
-        result.task(':core:publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':extras:publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':initializeSonatypeStagingRepository') == null
+        result.task(':core:publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':extras:publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
 
         and:
         jarContains(publishedJar(moduleDirectory(repository, 'core', VERSION)), 'org/grails/example/multi/core/CoreService.class')
@@ -147,7 +146,7 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
     }
 
     def "multi-project-per-subproject: a release stages every subproject in one Nexus staging repository"() {
-        given: 'the root project applies the Nexus publish plugin itself'
+        given:
         String version = '2.0.0'
         TestSigningKey key = TestSigningKey.generate()
         File keyring = key.writeSecretKeyRing(createTempRepository('keyring').resolve('secring.gpg').toFile())
@@ -163,15 +162,14 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         ])
 
         when:
-        BuildResult result = run(runner, 'publishToSonatype', 'closeSonatypeStagingRepository')
+        BuildResult result = run(runner, 'publish')
 
-        then:
-        result.task(':initializeSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
+        then: 'each subproject stages, and the root project, which applies nothing itself, uploads'
         result.task(':core:signMavenPublication').outcome == TaskOutcome.SUCCESS
         result.task(':extras:signMavenPublication').outcome == TaskOutcome.SUCCESS
-        result.task(':core:publishMavenPublicationToSonatypeRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':extras:publishMavenPublicationToSonatypeRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':closeSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':core:publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':extras:publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
 
         and: 'the subprojects, which set their version after applying the plugin, are not reported as having none'
         !result.output.contains('does not have a version defined')
@@ -199,7 +197,7 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         BuildResult result = run(runner, 'publish')
 
         then: 'there is nothing to compile, document or package'
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
         result.task(':jar') == null
         result.task(':sourcesJar') == null
         result.task(':javadocJar') == null
@@ -229,7 +227,7 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
 
         then:
         result.task(':compileGroovy').outcome == TaskOutcome.SUCCESS
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
         Path module = moduleDirectory(repository, 'grails-plugin', VERSION)
         File descriptor = publishedFile(module, '-plugin.xml')
         descriptor.text.contains("<plugin name='exampleGrailsPlugin' version='1.0.0-SNAPSHOT'")
@@ -247,8 +245,8 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         BuildResult result = run(runner, 'publish')
 
         then:
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':publishCliPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishCliPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
         result.task(':cliSourcesJar').outcome == TaskOutcome.SUCCESS
         result.task(':cliGroovydoc').outcome == TaskOutcome.SUCCESS
         result.task(':cliJavadocJar').outcome == TaskOutcome.SUCCESS
@@ -300,7 +298,7 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         BuildResult result = run(runner, '--no-configuration-cache', 'publish')
 
         then:
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
 
         and: 'the pom has a version for every dependency and no dependencyManagement section'
         Path module = moduleDirectory(repository, 'managed-dependency-versions', VERSION)
@@ -330,8 +328,8 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         BuildResult result = run(runner, 'publish')
 
         then: 'the publication carries the configured name'
-        result.task(':publishLibraryPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':publishMavenPublicationToMavenRepository') == null
+        result.task(':publishLibraryPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository') == null
 
         and: 'the module is published under the overridden coordinates'
         Path module = moduleDirectory(repository, 'custom-pom-library', VERSION, 'org/grails/example/custom')
@@ -363,7 +361,7 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
 
         then:
         result.task(':testSourcesJar').outcome == TaskOutcome.SUCCESS
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
 
         and:
         Path module = moduleDirectory(repository, 'test-sources', VERSION)
@@ -387,9 +385,9 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         BuildResult result = run(runner, 'publish')
 
         then: 'only the java-gradle-plugin publications exist'
-        result.task(':publishPluginMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':publishHelloPluginMarkerMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':publishMavenPublicationToMavenRepository') == null
+        result.task(':publishPluginMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishHelloPluginMarkerMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository') == null
 
         and: 'the plugin jar is published with sources, javadoc and the pom metadata'
         Path module = moduleDirectory(repository, 'gradle-plugin', VERSION)
@@ -406,22 +404,39 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         normalizedXml(publishedFile(marker, '.pom')).contains('<dependency><groupId>org.grails.example</groupId><artifactId>gradle-plugin</artifactId><version>1.0.0-SNAPSHOT</version></dependency>')
     }
 
-    def "multi-project-grails-core-layout: the plugin applied from the root to allow-listed subprojects publishes every project type"() {
+    /** The grails-core layout as it is (the root applies the plugin), or with each subproject applying the plugin itself */
+    private GradleRunner setupGrailsCoreLayout(String applied) {
+        GradleRunner runner = setupExample('multi-project-grails-core-layout')
+        if (applied == 'in each subproject') {
+            File rootBuild = new File(runner.projectDir, 'build.gradle')
+            String applyFromRoot = "        apply plugin: 'org.apache.grails.gradle.grails-publish'\n"
+            assert rootBuild.text.contains(applyFromRoot)
+            rootBuild.text = rootBuild.text.replace(applyFromRoot, '')
+            ['acme-core', 'acme-bom', 'acme-starter', 'acme-gradle-plugin'].each { String name ->
+                File build = new File(runner.projectDir, "${name}/build.gradle")
+                assert build.text.count('\nplugins {\n') == 1
+                build.text = build.text.replace('\nplugins {\n', "\nplugins {\n    id 'org.apache.grails.gradle.grails-publish'\n")
+            }
+        }
+        runner
+    }
+
+    def "multi-project-grails-core-layout: the plugin applied #applied publishes every project type"() {
         given:
         Path repository = createTempRepository('maven-publish')
-        GradleRunner runner = setupExample('multi-project-grails-core-layout')
+        GradleRunner runner = setupGrailsCoreLayout(applied)
         runner = setGradleProperty('mavenPublishUrl', repository.toString(), runner)
 
         when:
         BuildResult result = run(runner, 'publish')
 
-        then: 'every project type publishes (the snapshot state came from the projectVersion property, as no project had a version when the plugin was applied)'
-        result.task(':acme-core:publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':acme-bom:publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':acme-starter:publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':acme-gradle-plugin:publishPluginMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':acme-gradle-plugin:publishAcmePluginMarkerMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        result.task(':publishMavenPublicationToMavenRepository') == null
+        then: 'every project type publishes'
+        result.task(':acme-core:publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':acme-bom:publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':acme-starter:publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':acme-gradle-plugin:publishPluginMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':acme-gradle-plugin:publishAcmePluginMarkerMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository') == null
 
         and: 'the core module publishes its test fixtures as a capability variant, with the conventions in the pom'
         Path core = moduleDirectory(repository, 'acme-core', VERSION)
@@ -488,9 +503,12 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         consumed.output.contains('Hello from the Acme Gradle plugin')
         consumed.output.contains('runtimeClasspath: [acme-core-1.0.0-SNAPSHOT.jar, acme-starter-1.0.0-SNAPSHOT.jar, commons-lang3-3.17.0.jar, groovy-4.0.28.jar]')
         consumed.output.contains('testCompileClasspath: [acme-core-1.0.0-SNAPSHOT-test-fixtures.jar, acme-core-1.0.0-SNAPSHOT.jar, acme-starter-1.0.0-SNAPSHOT.jar, commons-lang3-3.17.0.jar]')
+
+        where:
+        applied << ['from the root', 'in each subproject']
     }
 
-    def "multi-project-grails-core-layout: a release is staged the way the grails-core workflow stages it"() {
+    def "multi-project-grails-core-layout: a release is staged the way the grails-core workflow stages it - the plugin applied #applied"() {
         given:
         String version = '3.0.0'
         TestSigningKey key = TestSigningKey.generate()
@@ -498,7 +516,7 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         String description = "multi-project-grails-core-layout:${version}"
         MockNexus nexus = startNexus(description)
 
-        GradleRunner runner = setupExample('multi-project-grails-core-layout')
+        GradleRunner runner = setupGrailsCoreLayout(applied)
         runner = setGradleProperty('projectVersion', version, runner)
         runner = withEnvironment(runner, nexus.environment + [
                 GRAILS_PUBLISH_RELEASE: 'true',
@@ -507,23 +525,19 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
                 SIGNING_PASSPHRASE    : key.passphrase,
         ])
 
-        when: 'the staging repository is initialized, then published into, then closed, in separate builds'
-        BuildResult initialize = run(runner, 'initializeSonatypeStagingRepository')
-        BuildResult publish = run(runner, '-x', 'initializeSonatypeStagingRepository', 'findSonatypeStagingRepository', 'publishToSonatype')
-        BuildResult close = run(runner, '-x', 'initializeSonatypeStagingRepository', 'findSonatypeStagingRepository', 'closeSonatypeStagingRepository')
+        when:
+        BuildResult publish = run(runner, 'publish')
 
         then:
-        initialize.task(':initializeSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
-        publish.task(':findSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
         ['acme-core', 'acme-bom', 'acme-starter'].every {
             publish.task(":${it}:signMavenPublication").outcome == TaskOutcome.SUCCESS &&
-                    publish.task(":${it}:publishMavenPublicationToSonatypeRepository").outcome == TaskOutcome.SUCCESS
+                    publish.task(":${it}:publishMavenPublicationToGrailsStagingRepository").outcome == TaskOutcome.SUCCESS
         }
         publish.task(':acme-gradle-plugin:signPluginMavenPublication').outcome == TaskOutcome.SUCCESS
         publish.task(':acme-gradle-plugin:signAcmePluginMarkerMavenPublication').outcome == TaskOutcome.SUCCESS
-        publish.task(':acme-gradle-plugin:publishPluginMavenPublicationToSonatypeRepository').outcome == TaskOutcome.SUCCESS
-        publish.task(':acme-gradle-plugin:publishAcmePluginMarkerMavenPublicationToSonatypeRepository').outcome == TaskOutcome.SUCCESS
-        close.task(':closeSonatypeStagingRepository').outcome == TaskOutcome.SUCCESS
+        publish.task(':acme-gradle-plugin:publishPluginMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        publish.task(':acme-gradle-plugin:publishAcmePluginMarkerMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        publish.task(':uploadPublications').outcome == TaskOutcome.SUCCESS
 
         and: 'one staging repository holds every module, signed'
         nexus.createdStagingRepositoryDescriptions == [description]
@@ -545,6 +559,9 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         key.verifies(uploads[marker], uploads["${marker}.asc" as String])
         !uploads.keySet().any { it.contains('acme-starter') && (it.endsWith('-sources.jar') || it.endsWith('-javadoc.jar')) }
         nexus.unmatchedRequests.isEmpty()
+
+        where:
+        applied << ['from the root', 'in each subproject']
     }
 
     def "extended-plugin: a subclass of the plugin publishes its own extra artifact"() {
@@ -558,7 +575,7 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
 
         then:
         result.task(':generateProfile').outcome == TaskOutcome.SUCCESS
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
 
         and: 'the descriptor is published with the classifier the subclass chose, next to the usual artifacts'
         Path module = moduleDirectory(repository, 'extended-plugin', VERSION)

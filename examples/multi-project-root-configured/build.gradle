@@ -22,11 +22,6 @@ plugins {
     id 'org.apache.grails.gradle.grails-publish' apply false
 }
 
-// The Nexus publish plugin (used for releases) decides between staging and snapshot publishing from the
-// version of the root project, so the version has to be set here as well as in the subprojects
-version = projectVersion
-group = 'org.grails.example'
-
 subprojects {
     apply plugin: 'java-library'
     apply plugin: 'groovy'
@@ -39,7 +34,7 @@ subprojects {
     }
 
     dependencies {
-        implementation "org.apache.groovy:groovy:$groovyVersion"
+        implementation "org.apache.groovy:groovy:${findProperty('groovyVersion') ?: GroovySystem.version}"
     }
 
     apply plugin: 'org.apache.grails.gradle.grails-publish'

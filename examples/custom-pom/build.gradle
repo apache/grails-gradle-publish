@@ -32,7 +32,7 @@ repositories {
 }
 
 dependencies {
-    implementation "org.apache.groovy:groovy:$groovyVersion"
+    implementation "org.apache.groovy:groovy:${findProperty('groovyVersion') ?: GroovySystem.version}"
 }
 
 grailsPublish {

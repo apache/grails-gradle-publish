@@ -17,7 +17,7 @@
  *  under the License.
  */
 
-// The Grails Publish plugin (applied by the root project) completes the `pluginMaven` publication that
+// The Grails Publish plugin completes the `pluginMaven` publication that
 // java-gradle-plugin creates; nothing needs configuring for the two to share it
 plugins {
     id 'groovy'

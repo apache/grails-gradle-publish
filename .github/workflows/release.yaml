@@ -56,12 +56,6 @@ jobs:
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct)" >> "$GITHUB_ENV"
       - name: "📅 Ensure source files use common date"
         run: find . -depth \( -type f -o -type d \) -exec touch -d "@${SOURCE_DATE_EPOCH}" {} +
-      - name: "🔐 Set up GPG for signing" # Use env var to not expose the key
-        env:
-          GPG_KEY: ${{ secrets.GRAILS_GPG_KEY }}
-        run: |
-          echo "${GPG_KEY}" | gpg --batch --import
-          gpg --list-keys
       - name: "☕️ Setup JDK"
         uses: actions/setup-java@v6
         with:
@@ -82,41 +76,18 @@ jobs:
         run: ./gradlew assemble
       - name: "📦 Generate docs"
         run: ./gradlew grails-publish:groovydoc
-      - name: "✨ Create Staging Repository"
+      - name: "📤 Publish to Staging Repository" # signs in process, uploads, and closes the staging repository
         env:
           NEXUS_PUBLISH_USERNAME: ${{ secrets.NEXUS_STAGE_DEPLOYER_USER }}
           NEXUS_PUBLISH_PASSWORD: ${{ secrets.NEXUS_STAGE_DEPLOYER_PW }}
           NEXUS_PUBLISH_URL: ${{ vars.STAGING_URL }}
           NEXUS_PUBLISH_STAGING_PROFILE_ID: ${{ secrets.STAGING_PROFILE_ID }}
           NEXUS_PUBLISH_DESCRIPTION: '${{ env.REPO_NAME }}:${{ env.VERSION }}'
-        run: ./gradlew initializeSonatypeStagingRepository
-      - name: "📤 Publish to Staging Repository"
-        env:
-          NEXUS_PUBLISH_USERNAME: ${{ secrets.NEXUS_STAGE_DEPLOYER_USER }}
-          NEXUS_PUBLISH_PASSWORD: ${{ secrets.NEXUS_STAGE_DEPLOYER_PW }}
-          NEXUS_PUBLISH_URL: ${{ vars.STAGING_URL }}
-          NEXUS_PUBLISH_STAGING_PROFILE_ID: ${{ secrets.STAGING_PROFILE_ID }}
-          NEXUS_PUBLISH_DESCRIPTION: '${{ env.REPO_NAME }}:${{ env.VERSION }}'
-          SIGNING_KEY: ${{ secrets.GPG_KEY_ID }}
-        run: >
-          ./gradlew
-          -x initializeSonatypeStagingRepository
-          findSonatypeStagingRepository
-          publishToSonatype
-          aggregateChecksums
-          aggregatePublishedArtifacts
-      - name: "✅ Close Staging Repository"
-        env:
-          NEXUS_PUBLISH_USERNAME: ${{ secrets.NEXUS_STAGE_DEPLOYER_USER }}
-          NEXUS_PUBLISH_PASSWORD: ${{ secrets.NEXUS_STAGE_DEPLOYER_PW }}
-          NEXUS_PUBLISH_URL: ${{ vars.STAGING_URL }}
-          NEXUS_PUBLISH_STAGING_PROFILE_ID: ${{ secrets.STAGING_PROFILE_ID }}
-          NEXUS_PUBLISH_DESCRIPTION: '${{ env.REPO_NAME }}:${{ env.VERSION }}'
-        run: >
-          ./gradlew
-          -x initializeSonatypeStagingRepository
-          findSonatypeStagingRepository 
-          closeSonatypeStagingRepository
+          SIGNING_SECRET_KEY: ${{ secrets.GRAILS_GPG_KEY }}
+        # the build in release/ uploads what the plugin project stages, with the plugin built from this checkout
+        run: ./gradlew -p release publish
+      - name: "🧾 Generate checksums and published artifacts files"
+        run: ./gradlew aggregateChecksums aggregatePublishedArtifacts
       - name: "📅 Generate build date file"
         run: echo "$SOURCE_DATE_EPOCH" >> build/BUILD_DATE.txt
       - name: "📤 Upload build date, checksums and published artifacts files"

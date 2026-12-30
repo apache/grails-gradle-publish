@@ -18,6 +18,9 @@
  */
 
 pluginManagement {
+    // The version of the plugin: -PgrailsPublishVersion, or else the version of the checkout this example is part of
+    def grailsPublishVersion = providers.gradleProperty('grailsPublishVersion').orNull ?:
+            (new File(settingsDir, '../../gradle.properties').text =~ /(?m)^projectVersion=(.+)$/)[0][1]
     repositories {
         // The examples resolve the plugin from the local Maven repository. Publish it there first,
         // from the root of this repository: ./gradlew publishToMavenLocal

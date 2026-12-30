@@ -17,18 +17,13 @@
  *  under the License.
  */
 
-def isReleaseVersion = providers.environmentVariable('GRAILS_PUBLISH_RELEASE').map { Boolean.parseBoolean(it) }.getOrElse(false)
-
 publishing {
-    if (!isReleaseVersion) {
-        repositories {
-            maven {
-                credentials {
-                    username = System.getenv('MAVEN_PUBLISH_USERNAME')
-                    password = System.getenv('MAVEN_PUBLISH_PASSWORD')
-                }
-                url = System.getenv('MAVEN_PUBLISH_URL') ?: 'https://repository.apache.org/content/repositories/snapshots'
-            }
+    // Nothing is uploaded from here. The publications are staged in a directory of the build, and the build in
+    // release/ uploads that directory with the plugin itself: this project cannot apply the plugin it builds.
+    repositories {
+        maven {
+            name = 'Staging'
+            url = rootProject.layout.buildDirectory.dir('staging')
         }
     }
 
@@ -75,5 +70,14 @@ publishing {
                 }
             }
         }
+    }
+}
+// the staging directory only ever holds what the current build staged
+def cleanStaging = tasks.register('cleanStaging', Delete) {
+    delete rootProject.layout.buildDirectory.dir('staging')
+}
+tasks.withType(PublishToMavenRepository).configureEach {
+    if (name.endsWith('ToStagingRepository')) {
+        dependsOn cleanStaging
     }
 }

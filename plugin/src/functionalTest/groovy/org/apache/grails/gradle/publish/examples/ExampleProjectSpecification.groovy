@@ -32,28 +32,25 @@ import java.util.regex.Pattern
 
 /**
  * Base class for the specifications that run the example projects under {@code examples/} at the root of this
- * repository. Each example is copied to a scratch directory, and an init script points its {@code pluginManagement}
- * at the freshly built plugin, so the examples stay real, self-contained projects that resolve the plugin from
- * {@code mavenLocal()} when run by hand.
+ * repository against mock repository servers. Each example is copied to a scratch directory, and an init script of
+ * the test kit (see {@link GradleSpecification}) points it at the freshly built plugin, so the examples stay real,
+ * self-contained projects that resolve the plugin from {@code mavenLocal()} when run by hand.
  */
 abstract class ExampleProjectSpecification extends GradleSpecification {
 
     /** The coordinates every example publishes under */
     static final String EXAMPLE_GROUP_PATH = 'org/grails/example'
 
-    static final Path EXAMPLES_DIR = Path.of(Objects.requireNonNull(System.getProperty('examplesDir'), 'examplesDir system property'))
-
     List<File> toCleanup = []
 
     /** JVM system property arguments added to every build of the feature, e.g. the trust store of a {@link MockNexus} */
     List<String> systemPropertyArguments = []
 
-    private Path initScript
-    private final List<MockNexus> nexusServers = []
+    private final List<MockRepositoryServer> servers = []
 
     void cleanup() {
-        for (MockNexus nexus : nexusServers) {
-            nexus.close()
+        for (MockRepositoryServer server : servers) {
+            server.close()
         }
         for (File file : toCleanup) {
             FileUtils.deleteQuietly(file)
@@ -65,28 +62,31 @@ abstract class ExampleProjectSpecification extends GradleSpecification {
      */
     protected MockNexus startNexus(String repositoryDescription) {
         MockNexus nexus = new MockNexus(repositoryDescription).start()
-        nexusServers << nexus
+        servers << nexus
         systemPropertyArguments.addAll(nexus.trustArguments)
         nexus
     }
 
     /**
-     * Copies the named example (without any leftover build output) and returns a runner rooted at it.
+     * Starts a Maven Central Portal endpoint (over TLS) that the builds of this feature trust, stopped after the feature.
      */
-    protected GradleRunner setupExample(String exampleName) {
-        Path source = EXAMPLES_DIR.resolve(exampleName)
-        if (!Files.isDirectory(source)) {
-            throw new IllegalArgumentException("No example named `$exampleName` exists under $EXAMPLES_DIR")
-        }
-        Path destination = createProjectDir(exampleName)
-        FileUtils.copyDirectory(source.toFile(), destination.toFile(), { File file ->
-            !(file.directory && file.name in ['build', '.gradle'])
-        } as FileFilter)
+    protected MockCentral startCentral() {
+        MockCentral central = new MockCentral().start()
+        servers << central
+        systemPropertyArguments.addAll(central.trustArguments)
+        central
+    }
 
-        initScript = createProjectDir('init-scripts').resolve('local-plugin.init.gradle')
-        initScript.toFile().text = initScriptText(pluginRepository.toUri().toString())
+    /** Has the builds of this feature trust the server, and stops it after the feature */
+    protected void registerServer(MockRepositoryServer server) {
+        servers << server
+        systemPropertyArguments.addAll(server.trustArguments)
+    }
 
-        setupProject(destination)
+    /** Settings that keep the builds from waiting long between the state requests to a mock server */
+    protected GradleRunner withFastPolling(GradleRunner runner) {
+        setGradleProperty('grailsPublishTransitionTimeoutSeconds', '60',
+                setGradleProperty('grailsPublishPollIntervalMillis', '50', setGradleProperty('grailsPublishRetryDelayMillis', '50', runner)))
     }
 
     /** The repository the plugin under test was published to by this build */
@@ -130,7 +130,7 @@ abstract class ExampleProjectSpecification extends GradleSpecification {
 
     private List<String> commonArguments(List<String> arguments) {
         // fail on deprecation warnings, so that anything removed in the next major Gradle version is caught early
-        List<String> all = ['--stacktrace', '--warning-mode=fail', '--init-script', initScript.toAbsolutePath().toString()]
+        List<String> all = ['--stacktrace', '--warning-mode=fail']
         all.addAll(systemPropertyArguments)
         all.addAll(arguments)
         all

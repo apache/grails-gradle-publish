@@ -35,9 +35,9 @@ class PluginDescriptorSpec extends GradleSpecification {
 
     def "the descriptor of a Grails plugin project is published from a clean checkout, built by compileGroovy"() {
         given: 'a project applying the Grails plugin Gradle plugin, whose compiler writes META-INF/grails-plugin.xml'
-        File repository = File.createTempDir('grails-plugin-descriptor')
+        File repository = File.createTempDir('grails-plugin-descriptor-from-compile')
         toCleanup << repository
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'grails-plugin-descriptor')
+        GradleRunner runner = setupExample('grails-plugin-descriptor-from-compile')
         runner = setGradleProperty('mavenPublishUrl', repository.absolutePath, runner)
         runner = addEnvironmentVariable('GRAILS_PUBLISH_RELEASE', 'false', runner)
 
@@ -46,8 +46,8 @@ class PluginDescriptorSpec extends GradleSpecification {
 
         then: 'the descriptor is compiled, then published with the plugin classifier'
         result.task(':compileGroovy').outcome == TaskOutcome.SUCCESS
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        Path module = repository.toPath().resolve('org/grails/example/grails-plugin-descriptor/0.0.1-SNAPSHOT')
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        Path module = repository.toPath().resolve('org/grails/example/grails-plugin-descriptor-from-compile/0.0.1-SNAPSHOT')
         File descriptor = module.toFile().listFiles().find { it.name.endsWith('-plugin.xml') }
         descriptor != null
         descriptor.text.contains("<plugin name='descriptorPlugin' version='0.0.1-SNAPSHOT'")
@@ -55,9 +55,9 @@ class PluginDescriptorSpec extends GradleSpecification {
 
     def "a project applying the Grails plugin Gradle plugin without a plugin class publishes no descriptor"() {
         given: 'the same project with its *GrailsPlugin class renamed, so the compiler writes no descriptor'
-        File repository = File.createTempDir('grails-plugin-descriptor')
+        File repository = File.createTempDir('grails-plugin-descriptor-from-compile')
         toCleanup << repository
-        GradleRunner runner = setupTestResourceProject('other-artifacts', 'grails-plugin-descriptor')
+        GradleRunner runner = setupExample('grails-plugin-descriptor-from-compile')
         File pluginClass = new File(runner.projectDir, 'src/main/groovy/org/grails/example/DescriptorGrailsPlugin.groovy')
         File library = new File(pluginClass.parentFile, 'DescriptorLibrary.groovy')
         library.text = pluginClass.text.replace('class DescriptorGrailsPlugin', 'class DescriptorLibrary')
@@ -69,8 +69,8 @@ class PluginDescriptorSpec extends GradleSpecification {
         BuildResult result = executeTask('publish', runner)
 
         then: 'the publication has no descriptor artifact and publishes normally'
-        result.task(':publishMavenPublicationToMavenRepository').outcome == TaskOutcome.SUCCESS
-        Path module = repository.toPath().resolve('org/grails/example/grails-plugin-descriptor/0.0.1-SNAPSHOT')
+        result.task(':publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
+        Path module = repository.toPath().resolve('org/grails/example/grails-plugin-descriptor-from-compile/0.0.1-SNAPSHOT')
         !module.toFile().listFiles().any { it.name.endsWith('-plugin.xml') }
         module.toFile().listFiles().any { it.name.endsWith('.jar') }
     }
