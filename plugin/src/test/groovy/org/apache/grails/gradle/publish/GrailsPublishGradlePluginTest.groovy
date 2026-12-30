@@ -307,6 +307,39 @@ class GrailsPublishGradlePluginTest extends Specification {
         causeChainContains(ge, "No 'license' was specified")
     }
 
+    def 'a project without a version fails - #description'() {
+        given: 'a project that is fully configured to publish, but never given a version'
+        def project = ProjectBuilder.builder().withName('test-project').build()
+        if (projectVersion) {
+            project.extensions.extraProperties.set('projectVersion', projectVersion)
+        }
+
+        and:
+        project.plugins.apply('org.apache.grails.gradle.grails-publish')
+        project.plugins.apply('java')
+
+        and:
+        GrailsPublishExtension gpe = project.extensions.getByType(GrailsPublishExtension)
+        gpe.githubSlug.set('apache/grails-gradle-publish')
+        gpe.developers = ['jdaugherty': 'James Daugherty']
+        gpe.license {
+            name = 'Apache-2.0'
+        }
+
+        when:
+        ((ProjectInternal) project).evaluate()
+
+        then: 'nothing is published as `unspecified`'
+        def ge = thrown(GradleException)
+        causeChainContains(ge, 'Project test-project has an unspecified version: set `version` for the project.')
+
+        where:
+        description                         | projectVersion
+        'no projectVersion property either' | null
+        'a release projectVersion'          | '1.0.0'
+        'a snapshot projectVersion'         | '1.0.0-SNAPSHOT'
+    }
+
     def 'publishing without developers fails'() {
         given:
         def project = ProjectBuilder.builder().withName('test-project').build()

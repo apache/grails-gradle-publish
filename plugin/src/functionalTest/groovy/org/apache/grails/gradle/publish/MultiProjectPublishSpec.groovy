@@ -398,6 +398,65 @@ subprojects {
         publishedModules(repository) == []
     }
 
+    def "a project that is not published builds nothing for the publications other plugins gave it - #description"() {
+        given: 'a project that is not published, with a publication the plugin did not create'
+        File repository = File.createTempDir('multi-project-repository')
+        toCleanup << repository
+        GradleRunner runner = snapshotOfAllSubprojects(repository)
+        new File(runner.projectDir, 'build.gradle') << """
+project(':subproject1') {
+    grailsPublish {
+        enabled = false
+    }
+    publishing {
+        publications {
+            create('other', org.gradle.api.publish.maven.MavenPublication) {
+                from components.java
+            }
+        }
+    }
+    // as a plugin applied after this one would: a publication and a repository that only exist once the project is evaluated
+    afterEvaluate {
+        publishing {
+            publications {
+                create('late', org.gradle.api.publish.maven.MavenPublication) {
+                    artifactId = 'late'
+                    from components.java
+                }
+            }
+            repositories {
+                maven {
+                    name = 'Late'
+                    url = layout.buildDirectory.dir('late-repository')
+                }
+            }
+        }
+    }
+}
+"""
+
+        when:
+        BuildResult result = executeTask(task, arguments, runner)
+
+        then: 'its publish tasks are skipped, and nothing they would have published was built'
+        result.task(':subproject1:publishOtherPublicationToGrailsStagingRepository').outcome == TaskOutcome.SKIPPED
+        result.task(':subproject1:publishLatePublicationToGrailsStagingRepository').outcome == TaskOutcome.SKIPPED
+        result.task(':subproject1:publishOtherPublicationToLateRepository').outcome == TaskOutcome.SKIPPED
+        !new File(runner.projectDir, 'subproject1/build/late-repository').exists()
+        result.tasks.findAll { it.path.startsWith(':subproject1:') }*.path.every {
+            it.startsWith(':subproject1:publish') || it in [':subproject1:prepareGrailsStaging', ':subproject1:stagePublications', ':subproject1:uploadPublications', ':subproject1:grailsPublishValidation']
+        }
+
+        and: 'the other projects are published as usual'
+        publishedModules(repository) == modules
+
+        where:
+        description                  | task                   | arguments                 | modules
+        'the build'                  | 'publish'              | []                        | ['subproject2']
+        'the build, cached'          | 'publish'              | ['--configuration-cache'] | ['subproject2']
+        'the project on its own'     | ':subproject1:publish' | []                        | []
+    }
+
     def "a publish type that does not exist is rejected by the upload, whatever the log level"() {
         given:
         File repository = File.createTempDir('multi-project-repository')

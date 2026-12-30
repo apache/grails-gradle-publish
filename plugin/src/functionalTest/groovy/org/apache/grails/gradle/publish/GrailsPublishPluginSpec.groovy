@@ -473,16 +473,41 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         assertTaskSuccess('assemble', result)
         result.output.contains("Project subproject1 will be a ${publishedAs}." as String)
 
-        and: 'only a project that still has no version is reported; it is judged by projectVersion'
-        result.output.findAll(/Project subproject1 (does not have|has the version) .*/) == warnings
+        and: 'the projectVersion property plays no part'
+        result.output.findAll(/Project subproject1 (does not have|has the version) .*/) == []
 
         where:
-        description                      | projectVersion   | versionAssignment            | publishedAs | warnings
-        'set to projectVersion'          | '0.0.1'          | 'version = projectVersion'   | 'release'   | []
-        'never set, in a release'        | '0.0.1'          | ''                           | 'release'   | ['Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1.']
-        'never set, in a snapshot'       | '0.0.1-SNAPSHOT' | ''                           | 'snapshot'  | ['Project subproject1 does not have a version defined. Using the gradle property `projectVersion` to assume version is 0.0.1-SNAPSHOT.']
-        'set to a snapshot in a release' | '0.0.1'          | "version = '0.0.2-SNAPSHOT'" | 'snapshot'  | []
-        'set to a release in a snapshot' | '0.0.1-SNAPSHOT' | "version = '0.0.1'"          | 'release'   | []
+        description                      | projectVersion   | versionAssignment            | publishedAs
+        'set to projectVersion'          | '0.0.1'          | 'version = projectVersion'   | 'release'
+        'set to a snapshot in a release' | '0.0.1'          | "version = '0.0.2-SNAPSHOT'" | 'snapshot'
+        'set to a release in a snapshot' | '0.0.1-SNAPSHOT' | "version = '0.0.1'"          | 'release'
+
+        combined:
+        isolatedProjects << [false, true]
+    }
+
+    def "a project that never sets its version is not published as unspecified - #description (Isolated Projects: #isolatedProjects)"() {
+        given: 'a project that has the projectVersion property, but never sets its version'
+        var runner = setGradleProperty('projectVersion', projectVersion, setupTestResourceProject('plugins-block', 'child-project-with-unrelated-parent'))
+        runner = setGradleProperty('releasePublishType', 'MAVEN_PUBLISH', runner)
+        if (releaseVariable != null) {
+            runner = addEnvironmentVariable('GRAILS_PUBLISH_RELEASE', releaseVariable, runner)
+        }
+        final buildFile = new File(runner.projectDir, 'build.gradle')
+        buildFile.text = buildFile.text.replace('version = projectVersion', '')
+
+        when:
+        final result = runner.withArguments(['assemble'] + (isolatedProjects ? ['-Dorg.gradle.unsafe.isolated-projects=true'] : [])).forwardOutput().buildAndFail()
+
+        then: 'the build fails, whatever would have decided between a release and a snapshot'
+        result.output.contains('Project subproject1 has an unspecified version: set `version` for the project.')
+
+        where:
+        description                          | projectVersion   | releaseVariable
+        'a release projectVersion'           | '0.0.1'          | null
+        'a snapshot projectVersion'          | '0.0.1-SNAPSHOT' | null
+        'GRAILS_PUBLISH_RELEASE says release' | '0.0.1'          | 'true'
+        'GRAILS_PUBLISH_RELEASE says snapshot' | '0.0.1'         | 'false'
 
         combined:
         isolatedProjects << [false, true]

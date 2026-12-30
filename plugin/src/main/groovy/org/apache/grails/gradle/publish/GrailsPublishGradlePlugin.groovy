@@ -46,6 +46,7 @@ import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 import org.gradle.api.artifacts.type.ArtifactTypeDefinition
 import org.gradle.api.artifacts.dsl.RepositoryHandler
+import org.gradle.api.artifacts.repositories.ArtifactRepository
 import org.gradle.api.artifacts.repositories.MavenArtifactRepository
 import org.gradle.api.artifacts.repositories.PasswordCredentials
 import org.gradle.api.configuration.BuildFeatures
@@ -250,7 +251,7 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
      * Projects is active.
      *
      * @param quietly log a parent lookup at info instead of warn, for properties every project of a build is expected
-     *                to inherit, such as `projectVersion`
+     *                to inherit, such as `githubSlug`
      */
     @PackageScope
     Object findProjectProperty(Project project, String name, boolean quietly = false) {
@@ -285,7 +286,7 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
     /**
      * Whether the project is published as a release: what the environment variable says if it is set, else whether
      * the version of the project, as it is when this is asked, is not a snapshot. A project without a version is
-     * judged by the `projectVersion` property.
+     * not published at all.
      */
     @PackageScope
     boolean isRelease(Project project, String releaseVariable) {
@@ -293,28 +294,49 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             // anything but `true`, a blank value included, is a snapshot
             return Boolean.parseBoolean(releaseVariable.trim())
         }
-        String version = project.version == Project.DEFAULT_VERSION ?
-                (findProjectProperty(project, 'projectVersion', true) ?: Project.DEFAULT_VERSION) : project.version
-        if (version == Project.DEFAULT_VERSION) {
-            throw new InvalidUserDataException("Project ${project.name} has an unspecified version (neither `version` or the property `projectVersion` is defined). Release state cannot be determined.")
-        }
-        !version.endsWith('SNAPSHOT')
+        checkVersion(project)
+        !project.version.toString().endsWith('SNAPSHOT')
     }
 
     /**
-     * Once the project is evaluated its version is final. One that still has none is published as `unspecified`, and
-     * judged a release or a snapshot by the `projectVersion` property, which is reported; with neither, the build
-     * fails.
+     * Once the project is evaluated its version is final. One that still has none fails the build, whatever decides
+     * between a release and a snapshot: nothing is published with the version `unspecified`.
      */
     private void checkVersion(Project project) {
-        if (project.version != Project.DEFAULT_VERSION) {
-            return
+        if (project.version == Project.DEFAULT_VERSION) {
+            throw new InvalidUserDataException("Project ${project.name} has an unspecified version: set `version` for the project. " +
+                    'The plugin does not publish a project as `unspecified`, and does not take its version from a property such as `projectVersion`.')
         }
-        Object projectVersion = findProjectProperty(project, 'projectVersion', true)
-        if (projectVersion == null) {
-            throw new InvalidUserDataException("Project ${project.name} has an unspecified version (neither `version` or the property `projectVersion` is defined). Release state cannot be determined.")
+    }
+
+    /**
+     * A project that is not published may still have publications that other plugins or the build declared. Their
+     * publish tasks are skipped, but a skipped task still has what it depends on built first: the jars, the pom, the
+     * signatures. A publish task without its publication depends on nothing, so the publication is taken from each of
+     * them, for the publications and repositories there are now and those that are added later.
+     */
+    private void buildNothingToPublish(Project project) {
+        final TaskContainer tasks = project.tasks
+        final Set<String> detached = [] as Set<String>
+        final Closure<Void> detach = {
+            // by name and after the task was registered: the plugin registering a publish task sets its publication
+            // when the task is created, after anything that is configured for every task of the type
+            tasks.withType(AbstractPublishToMaven).names.each { String name ->
+                if (detached.add(name)) {
+                    tasks.named(name, AbstractPublishToMaven).configure { AbstractPublishToMaven task ->
+                        task.publication = null
+                    }
+                }
+            }
+            null
         }
-        LOG.warn('Project {} does not have a version defined. Using the gradle property `projectVersion` to assume version is {}.', project.name, projectVersion)
+        final PublishingExtension publishing = project.extensions.getByType(PublishingExtension)
+        // The publish tasks of a publication are registered as the publication and the repositories are added. Listening
+        // for the repositories once per publication puts this after the listener that registers those tasks.
+        publishing.publications.withType(MavenPublication).all { MavenPublication publication ->
+            detach.call()
+            publishing.repositories.all { ArtifactRepository repository -> detach.call() }
+        }
     }
 
     /**
@@ -561,11 +583,10 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             if (!extension.enabled.get()) {
                 // no publication is created, so there is nothing to stage, sign, upload or install
                 LOG.info('Project {} is not published: grailsPublish.enabled is false', project.path)
+                buildNothingToPublish(project)
                 return
             }
-            if (!releaseVariable.present) {
-                checkVersion(project)
-            }
+            checkVersion(project)
             // The version of the project is final now. Whether it is a release decides one thing that Gradle does not let
             // a plugin leave for later: the publications are only wired to the sign tasks for a release, since that
             // wiring makes Gradle read the components of the publications, which a snapshot build may still change.

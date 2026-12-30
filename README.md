@@ -75,7 +75,8 @@ Nexus 3 tag, or the Maven Central deployment id, each of which `uploadPublicatio
 
 A build that applies the plugin to all of its projects by convention keeps a project out with
 `grailsPublish { enabled = false }`: that project has no publication, is not staged, uploaded or installed, and needs
-none of the other settings.
+none of the other settings. Publications that the build or another plugin declares for such a project are not
+published either, and nothing is built for them.
 
 The plugin never chooses a location to publish to: a build that has not configured the URL of its target fails before
 anything is uploaded. The one exception is `CENTRAL_PUBLISH`, whose target is Maven Central by definition.
@@ -241,8 +242,8 @@ Project properties are read from:
 - the project applying the plugin: its own `gradle.properties`, or `ext` in its build script before the plugin is applied
 
 - a parent project's `ext`, as a fallback: Gradle 10 removes the implicit lookup of parent project properties that
-  used to find these, so the plugin reads them explicitly and reports it (at warn level, or info for `projectVersion`
-  and `githubSlug`, which every project of a build is expected to inherit). With Isolated Projects enabled, parent
+  used to find these, so the plugin reads them explicitly and reports it (at warn level, or info for
+  `githubSlug`, which every project of a build is expected to inherit). With Isolated Projects enabled, parent
   projects cannot be read at all, so such builds must declare the properties on the project itself or as Gradle
   properties.
 
@@ -320,13 +321,16 @@ run `stagePublications` in all but the last, and `publish` in the last, which up
 The plugin does not empty a directory given this way. What is in it is uploaded as one by the root project: a single
 project (`:core:publish`) cannot be uploaded on its own from a shared directory.
 
-By default, a `release` or `snapshot` build is determined by the `project.version` or `projectVersion` gradle property. To override this behavior, use the environment variable `GRAILS_PUBLISH_RELEASE` with a boolean value to indicate if the build is a `release` or `snapshot`.
+By default, a `release` or `snapshot` build is determined by the `project.version`. To override this behavior, use the environment variable `GRAILS_PUBLISH_RELEASE` with a boolean value to indicate if the build is a `release` or `snapshot`.
 
 The plugin decides this once the project is evaluated, from the version the project has then: a project is free to
-set `version` after applying the plugin. A version ending in `SNAPSHOT` is a snapshot. A project that still has no
-version is reported, would be published as `unspecified`, and is judged by `projectVersion`. When
+set `version` after applying the plugin. A version ending in `SNAPSHOT` is a snapshot. When
 `GRAILS_PUBLISH_RELEASE` is set, it decides: `true` is a release, and anything else, a blank value included, is a
 snapshot.
+
+A published project that still has no version by then fails the build, also when `GRAILS_PUBLISH_RELEASE` is set:
+nothing is published with the version `unspecified`. The plugin does not take the version from a property such as
+`projectVersion`; the build sets it (`version = projectVersion`).
 
 ### Grails Plugin Descriptors
 
