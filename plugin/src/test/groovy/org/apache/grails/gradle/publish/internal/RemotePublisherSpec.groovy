@@ -250,6 +250,24 @@ class RemotePublisherSpec extends Specification {
         received.every { it.startsWith('PUT /maven/') }
     }
 
+    def 'an empty sources or javadoc jar is refused before anything is sent, whatever the target - #type'() {
+        given:
+        staged.release('org.example', 'core', '1.1.0')
+        staged.jar('org/example/core/1.1.0/core-1.1.0-sources.jar', ['META-INF/MANIFEST.MF', 'org/example/Core.groovy'])
+        staged.jar('org/example/core/1.1.0/core-1.1.0-javadoc.jar', ['META-INF/MANIFEST.MF'])
+
+        when:
+        publish(configuration(releasePublishType: type)) { it.upload([staged.toFile()]) }
+
+        then:
+        InvalidUserDataException e = thrown()
+        e.message.startsWith('Nothing is uploaded: this jar has nothing in it:\n  org/example/core/1.1.0/core-1.1.0-javadoc.jar\n')
+        received.isEmpty()
+
+        where:
+        type << PublishType.values().toList()
+    }
+
     def 'a Maven repository in a local directory is published to as well'() {
         given:
         staged.release('org.example', 'core', '1.1.0')

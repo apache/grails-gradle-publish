@@ -457,6 +457,42 @@ project(':subproject1') {
         'the project on its own'     | ':subproject1:publish' | []                        | []
     }
 
+    def "a project whose sources and javadoc jars are empty fails the upload of the build, and publishes once it leaves them out"() {
+        given: 'a project that has no sources'
+        File repository = File.createTempDir('multi-project-repository')
+        toCleanup << repository
+        GradleRunner runner = snapshotOfAllSubprojects(repository)
+        assert new File(runner.projectDir, 'subproject1/src').deleteDir()
+
+        when:
+        BuildResult failed = runner.withArguments('publish', '--stacktrace').forwardOutput().buildAndFail()
+
+        then: 'nothing of the build is uploaded'
+        failed.task(':uploadPublications').outcome == TaskOutcome.FAILED
+        failed.output.contains('Nothing is uploaded: these jars have nothing in them:')
+        failed.output.findAll(/subproject1-[^\/\s]*-(sources|javadoc)\.jar(?=\s)/).collect { it.replaceAll(/.*-(sources|javadoc)\.jar/, '$1') }.toSet() == ['sources', 'javadoc'] as Set
+        publishedModules(repository) == []
+
+        when: 'the project disables the two jars, which takes them out of its publication'
+        new File(runner.projectDir, 'build.gradle') << """
+project(':subproject1') {
+    tasks.withType(Jar).configureEach {
+        if (name in ['sourcesJar', 'javadocJar']) {
+            enabled = false
+        }
+    }
+}
+"""
+        executeTask('publish', runner)
+
+        then:
+        publishedModules(repository) == ['subproject1', 'subproject2']
+        List<String> published = []
+        repository.eachFileRecurse { File file -> published << file.name }
+        published.any { it.startsWith('subproject1-') && it.endsWith('.jar') }
+        !published.any { it.startsWith('subproject1-') && (it.endsWith('-sources.jar') || it.endsWith('-javadoc.jar')) }
+    }
+
     def "a publish type that does not exist is rejected by the upload, whatever the log level"() {
         given:
         File repository = File.createTempDir('multi-project-repository')

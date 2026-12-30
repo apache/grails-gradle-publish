@@ -291,7 +291,22 @@ class CentralPublishSpec extends ExampleProjectSpecification {
         example                            | environment                      | modules
         'multi-project-per-subproject'     | [:]                              | ['core', 'extras']
         'multi-project-root-configured'    | [:]                              | ['core', 'web']
-        'multi-project-grails-core-layout' | [GRAILS_PUBLISH_RELEASE: 'true'] | ['acme-core', 'acme-bom', 'acme-starter', 'acme-gradle-plugin']
+    }
+
+    def "a build with a dependency-only project that publishes no sources and javadoc jars is refused as a whole"() {
+        given: 'the grails-core layout, whose starter disables its sources and javadoc jars'
+        MockCentral central = startCentral()
+        GradleRunner runner = release('multi-project-grails-core-layout', central, '2.0.0', [GRAILS_PUBLISH_RELEASE: 'true'])
+
+        when:
+        BuildResult result = runAndFail(runner, 'publish')
+
+        then: 'Maven Central requires both next to every jar, so nothing of the build is uploaded'
+        result.task(':uploadPublications').outcome == TaskOutcome.FAILED
+        result.output.contains('Maven Central would reject this release; nothing was uploaded. 2 problems:')
+        result.output.contains('org.grails.example:acme-starter:2.0.0: acme-starter-2.0.0-sources.jar is missing; Maven Central requires it next to the jar')
+        result.output.contains('org.grails.example:acme-starter:2.0.0: acme-starter-2.0.0-javadoc.jar is missing; Maven Central requires it next to the jar')
+        central.uploadCount == 0
     }
 
     def "a Gradle plugin and its marker meet the requirements of Maven Central"() {

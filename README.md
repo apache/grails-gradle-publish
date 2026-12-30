@@ -17,9 +17,93 @@ limitations under the License.
 Apache Grails - Gradle Plugin - Grails Publish
 ========
 
-Grails Publish is a Gradle plugin to ease publishing to Maven repositories: Artifactory and other plain Maven repositories, Sonatype Nexus Repository 2 and 3 with their staging workflows, and Maven Central. Artifacts published by this plugin include sources, the jar file, and a javadoc jar (generated from the groovydoc for projects that apply the `groovy` plugin, and from the javadoc otherwise). This plugin is expected to be used with `snapshot` and `release` builds and assumes `releases` will require signed artifacts.
+Grails Publish is a Gradle plugin for publishing open source to Maven repositories: Artifactory and other plain Maven
+repositories, Sonatype Nexus Repository 2 and 3 with their staging workflows, and Maven Central. A project that applies
+it is published with its jar, a sources jar, a javadoc jar (generated from the groovydoc for projects that apply the
+`groovy` plugin, and from the javadoc otherwise), a complete pom and, for a release, a signature for every file.
 
-The plugin builds on Gradle's own `maven-publish` and `signing` plugins and talks to the repositories itself; it needs no other plugin. It requires Gradle 9.
+The plugin builds on Gradle's own `maven-publish` and `signing` plugins and talks to the repositories itself; it needs
+no other plugin. It requires Gradle 9, and works with the configuration cache and with Isolated Projects.
+
+Quick Start
+---
+
+**1. Apply the plugin** to every project that is published, in that project's build script:
+
+```groovy
+plugins {
+    id 'java-library' // or 'groovy', or 'java-platform' for a BOM
+    id 'org.apache.grails.gradle.grails-publish' version "$latestVersion"
+}
+```
+
+The plugin is published to Maven Central, so the `plugins` block needs `mavenCentral()` among the
+`pluginManagement { repositories { } }` of `settings.gradle`. Or, without the `plugins` block:
+
+```groovy
+buildscript {
+    repositories {
+        mavenCentral()
+    }
+    dependencies {
+        classpath "org.apache.grails.gradle:grails-publish:$latestVersion"
+    }
+}
+
+apply plugin: 'org.apache.grails.gradle.grails-publish'
+```
+
+In a multi-project build, apply it to each project that is published and to no other; the root project needs nothing
+(see [The Root Plugin](#the-root-plugin)).
+
+**2. Describe the project.** This is what goes into the pom:
+
+```groovy
+group = 'org.example'
+version = '1.0.0-SNAPSHOT'
+
+grailsPublish {
+    githubSlug = 'myname/myplugin'
+    license {
+        name = 'Apache-2.0'
+    }
+    title = 'My plugin title'
+    desc = 'My plugin description'
+    developers = [janedoe: 'Jane Doe']
+}
+```
+
+The project needs a `version`: one ending in `SNAPSHOT` is published as a snapshot, any other as a release.
+
+**3. Say where to publish**, with environment variables (or Gradle properties). Nothing is published anywhere by
+default. For a snapshot to a plain Maven repository, such as Artifactory:
+
+```shell
+export MAVEN_PUBLISH_URL=https://repo.example.org/snapshots
+export MAVEN_PUBLISH_USERNAME=... MAVEN_PUBLISH_PASSWORD=...
+./gradlew publish
+```
+
+**4. Publish a release.** A release is signed, uploaded, and then left for you to check before it becomes public. For
+a Nexus 2 staging server, which is the default for releases:
+
+```shell
+export NEXUS_PUBLISH_URL=https://repository.apache.org/service/local/
+export NEXUS_PUBLISH_USERNAME=... NEXUS_PUBLISH_PASSWORD=...
+export SIGNING_SECRET_KEY="$(gpg --armor --export-secret-keys <key id>)" SIGNING_PASSPHRASE=...
+
+./gradlew publish               # signs, uploads, closes the staging repository; nothing is public yet
+./gradlew publicationStatus     # reports where the release stands
+./gradlew releasePublications   # makes it public; this cannot be undone
+# or, instead of releasing it:
+./gradlew dropPublications      # discards it
+```
+
+Other targets work the same way with their own variables: set the property `releasePublishType` to `MAVEN_PUBLISH`,
+`NEXUS3_PUBLISH` or `CENTRAL_PUBLISH` (see [Where to Publish](#where-to-publish)).
+
+**To try a build without publishing anywhere**, `./gradlew publishToMavenLocal` publishes to `~/.m2`, and
+`MAVEN_PUBLISH_URL` also accepts a directory.
 
 Examples
 ---
@@ -60,11 +144,33 @@ A build is published as a whole or project by project:
   uploading any other project. It is then released, dropped or reported on with the tasks of that project
   (`:core:releasePublications` and so on).
 
-The root project gets its tasks automatically when the first project applies the plugin; it does not have to apply
-or configure anything itself, and does not have to be published. Only builds with Gradle's
-[Isolated Projects](https://docs.gradle.org/current/userguide/isolated_projects.html) enabled, where a project cannot
-apply a plugin to another one, apply the plugin `org.apache.grails.gradle.grails-publish-root` in the root project
-themselves (see the [multi-project-isolated](examples/multi-project-isolated) example).
+### The Root Plugin
+
+There are two plugin ids, and almost every build only ever writes the first:
+
+| Plugin id | Applied to | What it does |
+|-----------|------------|--------------|
+| `org.apache.grails.gradle.grails-publish` | every project that is published | Creates the publication, the sources and javadoc jars, the pom and the signatures, and stages them. |
+| `org.apache.grails.gradle.grails-publish-root` | the root project, **automatically** | Gives the root project the tasks that act on the build as a whole: `uploadPublications`, `releasePublications`, `dropPublications`, `publicationStatus`, and a `publish` that uploads every publishing project together. |
+
+The first project that applies `org.apache.grails.gradle.grails-publish` applies the root plugin to the root project.
+The root project does not apply or configure anything itself, does not have to be published, and needs no `version`
+or `group`.
+
+**The one build that applies the root plugin itself** is a build with Gradle's
+[Isolated Projects](https://docs.gradle.org/current/userguide/isolated_projects.html) enabled. There, a project is not
+allowed to apply a plugin to another project, so the root build script does it:
+
+```groovy
+// root build.gradle, only with Isolated Projects enabled
+plugins {
+    id 'org.apache.grails.gradle.grails-publish-root'
+}
+```
+
+That is why the [multi-project-isolated](examples/multi-project-isolated) example applies it, and why no other
+example does. An Isolated Projects build that leaves it out still publishes, but each project is then uploaded on its
+own, as a release of its own, and the build says so.
 
 `releasePublications`, `dropPublications` and `publicationStatus` act on the release the last `uploadPublications` of
 the same project uploaded, which is recorded in `build/grails-publish/publish-state.json` of that project (the root
@@ -78,93 +184,22 @@ A build that applies the plugin to all of its projects by convention keeps a pro
 none of the other settings. Publications that the build or another plugin declares for such a project are not
 published either, and nothing is built for them.
 
+The plugin is meant for publishing open source, which is published with its sources and its documentation. A sources
+or javadoc jar that has nothing in it fails the upload, to any target, before anything is sent. A project that has
+neither, such as one that only declares dependencies, disables its `sourcesJar` and `javadocJar` tasks, which takes
+the two jars out of its publication. (Maven Central requires both next to every jar, so `CENTRAL_PUBLISH` refuses a
+release of such a project.)
+
 The plugin never chooses a location to publish to: a build that has not configured the URL of its target fails before
 anything is uploaded. The one exception is `CENTRAL_PUBLISH`, whose target is Maven Central by definition.
-
-Upgrading from 1.x
----
-
-Version 2 no longer wraps the Nexus publish plugin (`io.github.gradle-nexus.publish-plugin`), so its tasks and its
-`nexusPublishing { }` extension are gone. A build that applied or configured that plugin itself removes that code:
-the settings it passed are read from the same `NEXUS_PUBLISH_*` environment variables as before. The root project no
-longer needs a `version` or `group` for publishing.
-
-| 1.x | 2.x |
-|-----|-----|
-| `publishToSonatype`, `publish<Publication>PublicationToSonatypeRepository` | `publish` (or `uploadPublications`), which also closes the staging repository |
-| `initializeSonatypeStagingRepository`, `findSonatypeStagingRepository`, `retrieveSonatypeStagingProfile` | not needed: the staging repository is created by the upload, and later builds find it by the record of that upload or by `GRAILS_PUBLISH_DEPLOYMENT_ID` |
-| `closeSonatypeStagingRepository` | part of `publish` / `uploadPublications` |
-| `releaseSonatypeStagingRepository`, `closeAndReleaseSonatypeStagingRepository` | `releasePublications` |
-| dropping a staging repository with `curl` or in the Nexus UI | `dropPublications` |
-| `publishMavenPublicationToMavenRepository`, `publishAllPublicationsToMavenRepository` | `publish` (or `uploadPublications`); the publications are staged by `publish<Publication>PublicationToGrailsStagingRepository` |
-| several builds finding one staging repository by `NEXUS_PUBLISH_DESCRIPTION` | the builds stage into one `GRAILS_PUBLISH_STAGING_DIRECTORY`, and the last one uploads |
-
-Other changes:
-
-- A release to Nexus that is published with `publish` is closed by it. Releasing is always a separate task.
-- `NEXUS_PUBLISH_URL` and, for snapshots, `NEXUS_PUBLISH_SNAPSHOT_URL` have no default: the plugin never chooses a
-  location to publish to.
-- Publishing to Maven Central through its compatibility service for the old staging API
-  (`https://ossrh-staging-api.central.sonatype.com/service/local/` as `NEXUS_PUBLISH_URL`) keeps working with
-  `NEXUS_PUBLISH`. `CENTRAL_PUBLISH` uses the Publisher API of Maven Central directly instead, which can drop a
-  deployment reliably; switching is a change of `releasePublishType` and of the variable names of the credentials.
-- `MAVEN_PUBLISH_URL` is an `https` URL (or `http`, see below), a `file:` URL or a directory. The other transports of
-  Gradle's own repositories (`s3://`, `gcs://`, `sftp://`) are not supported.
-- A release is signed in process from `SIGNING_SECRET_KEY` or `SIGNING_KEYRING`; a key without a passphrase works
-  with both. The `gpg` command is used when neither is set, as before.
-- An additional publication whose component contains class or resource directories fails when the project is
-  published, no longer whenever it is built.
-- The plugin requires Gradle 9.
-
-Development Setup
----
-If obtaining the source from the source distribution and you intend to build from source, you also need to download and install Gradle and use it to execute the bootstrap step so the correct version of Gradle is used. This command will bootstrap gradle: 
-
-```shell
-gradle -p gradle-bootstrap
-```
-
-Building
----
-Building runs the functional tests, which require Docker (as the grails-core build does): one of them releases an
-example project from inside a container to prove signing with the `gpg` command in an isolated environment. No other
-tool is needed on the machine; keys and certificates are generated by the tests themselves. To build this project,
-execute the following command:
-
-```shell
-./gradlew clean build
-```
-
-Publishing Locally
----
-This project can be published to your local Maven repository by running:
-
-```shell
-./gradlew publishToMavenLocal
-```
-
-Plugin Installation
----
-To include this plugin in your project, add the following to your `build.gradle` file:
-
-```groovy
-buildscript {
-    dependencies {
-        classpath "org.apache.grails.gradle:grails-publish:$latestVersion"
-    }
-}
-```
-
-And then apply the plugin:
-
-```groovy
-apply plugin: 'org.apache.grails.gradle.grails-publish'
-```
 
 Plugin Configuration
 ---
 
-### Initial Setup
+### Project Metadata
+
+The `grailsPublish` extension describes the project for its pom. Any of these forms works:
+
 Example Configuration:
 
     grailsPublish {
@@ -219,6 +254,8 @@ or
     }
 
     
+
+### Where to Publish
 
 By default, this plugin will publish to the specified `MAVEN_PUBLISH` instance for snapshots, and `NEXUS_PUBLISH` for
 releases. To change the snapshot publish behavior, set the property `snapshotPublishType`; to change the release
@@ -303,6 +340,53 @@ Each variable has a matching property, the name in camel case with `Publish` aft
 `nexusPublishStagingProfileId`, `nexus3PublishTag`, `centralPublishUsername`. Credentials given as Gradle properties
 or environment variables are read when a task runs, and are not stored in the configuration cache.
 
+### Release or Snapshot
+
+By default, a `release` or `snapshot` build is determined by the `project.version`. To override this behavior, use the environment variable `GRAILS_PUBLISH_RELEASE` with a boolean value to indicate if the build is a `release` or `snapshot`.
+
+The plugin decides this once the project is evaluated, from the version the project has then: a project is free to
+set `version` after applying the plugin. A version ending in `SNAPSHOT` is a snapshot. When
+`GRAILS_PUBLISH_RELEASE` is set, it decides: `true` is a release, and anything else, a blank value included, is a
+snapshot.
+
+A published project that still has no version by then fails the build, also when `GRAILS_PUBLISH_RELEASE` is set:
+nothing is published with the version `unspecified`. The plugin does not take the version from a property such as
+`projectVersion`; the build sets it (`version = projectVersion`).
+
+### Release Signing
+
+`release` builds are signed by this build, in the build's own process. The plugin signs with the first of these that
+is configured:
+
+| | Configuration | Signs with |
+|-|---------------|------------|
+| 1 | `SIGNING_SECRET_KEY` (or the property `signing.secretKey`): an ASCII armored private key, as `gpg --armor --export-secret-keys <key id>` prints it | Java, in the build's own process |
+| 2 | `SIGNING_KEYRING` (or `signing.secretKeyRingFile`): the path of a keyring file, with the key id in `SIGNING_KEY` (or `signing.keyId`) | Java, in the build's own process |
+| 3 | `GRAILS_PUBLISH_SIGN_WITH_GPG=true` (or the property `grailsPublishSignWithGpg`), with the key id in `SIGNING_KEY` | the local `gpg` command, one process per file |
+
+`SIGNING_PASSPHRASE` (or `signing.password`) is the passphrase of the key for 1 and 2; a key without a passphrase
+needs none: leave the variable unset. `SIGNING_KEY` is optional for 1, where it selects a subkey.
+
+Signing in process needs no `gpg` installation and is faster, since no process is started for every file. The `gpg`
+command is never chosen by the plugin: a build asks for it, for a key that cannot be given to the build, such as a
+key on a hardware token. A release with none of the three configured fails when it is signed, with these options
+listed.
+
+A keyring file can be created with `gpg --keyring secring.gpg --export-secret-keys > ./secring.gpg`. For CI
+environments, it is often stored in base64 format as a secret and decoded at runtime into a local file. The key id can
+be found with `gpg --list-keys --keyid-format short | grep -Eo '[A-F0-9]{8}' | head -n 1`.
+
+Other cases:
+
+- **An unsigned release.** Set `GRAILS_PUBLISH_SIGN=false` (or the property `grailsPublishSign`). Maven Central does
+  not accept unsigned releases.
+- **A build with its own signing configuration.** A build that chooses its signatory itself, for example with
+  `signing { useInMemoryPgpKeys(...) }` or `signing { useGpgCmd() }`, is left as it is; the plugin still signs every
+  publication of a release with it.
+- **Snapshots** are never signed.
+
+### Tuning Uploads
+
 Uploads can be tuned with these, as environment variables or the properties `grailsPublishParallelUploads`,
 `grailsPublishUploadAttempts`, `grailsPublishRequestTimeoutSeconds` and `grailsPublishTransitionTimeoutSeconds`:
 
@@ -315,22 +399,13 @@ An upload to a Nexus 2 staging repository that fails half way continues in the s
 `uploadPublications` is run again, uploading only what is missing. A staging repository does not allow replacing a
 file: one that changed since it was uploaded fails the upload, and the release is dropped and uploaded again.
 
+### Releasing Several Builds Together
+
 Several builds can release together, as the builds of grails-core do, by staging into one directory: set
 `GRAILS_PUBLISH_STAGING_DIRECTORY` (or the property `grailsPublishStagingDirectory`) to the same directory in each,
 run `stagePublications` in all but the last, and `publish` in the last, which uploads everything in the directory.
 The plugin does not empty a directory given this way. What is in it is uploaded as one by the root project: a single
 project (`:core:publish`) cannot be uploaded on its own from a shared directory.
-
-By default, a `release` or `snapshot` build is determined by the `project.version`. To override this behavior, use the environment variable `GRAILS_PUBLISH_RELEASE` with a boolean value to indicate if the build is a `release` or `snapshot`.
-
-The plugin decides this once the project is evaluated, from the version the project has then: a project is free to
-set `version` after applying the plugin. A version ending in `SNAPSHOT` is a snapshot. When
-`GRAILS_PUBLISH_RELEASE` is set, it decides: `true` is a release, and anything else, a blank value included, is a
-snapshot.
-
-A published project that still has no version by then fails the build, also when `GRAILS_PUBLISH_RELEASE` is set:
-nothing is published with the version `unspecified`. The plugin does not take the version from a property such as
-`projectVersion`; the build sets it (`version = projectVersion`).
 
 ### Grails Plugin Descriptors
 
@@ -455,35 +530,71 @@ Some builds still cannot store a configuration cache entry, because of the plugi
   project to every Maven publication, even with `generatedPomCustomization` disabled. A build applying it has to
   publish with `--no-configuration-cache`, or manage its versions with Gradle platforms instead.
 
-### Release Signing
+Upgrading from 1.x
+---
 
-`release` builds are signed by this build. The plugin signs with the first of these that is configured:
+Version 2 no longer wraps the Nexus publish plugin (`io.github.gradle-nexus.publish-plugin`), so its tasks and its
+`nexusPublishing { }` extension are gone. A build that applied or configured that plugin itself removes that code:
+the settings it passed are read from the same `NEXUS_PUBLISH_*` environment variables as before. The root project no
+longer needs a `version` or `group` for publishing.
 
-| | Configuration | Signs with |
-|-|---------------|------------|
-| 1 | `SIGNING_SECRET_KEY` (or the property `signing.secretKey`): an ASCII armored private key, as `gpg --armor --export-secret-keys <key id>` prints it | Java, in the build's own process |
-| 2 | `SIGNING_KEYRING` (or `signing.secretKeyRingFile`): the path of a keyring file, with the key id in `SIGNING_KEY` (or `signing.keyId`) | Java, in the build's own process |
-| 3 | neither: the key id in `SIGNING_KEY` | the local `gpg` command, one process per file |
+| 1.x | 2.x |
+|-----|-----|
+| `publishToSonatype`, `publish<Publication>PublicationToSonatypeRepository` | `publish` (or `uploadPublications`), which also closes the staging repository |
+| `initializeSonatypeStagingRepository`, `findSonatypeStagingRepository`, `retrieveSonatypeStagingProfile` | not needed: the staging repository is created by the upload, and later builds find it by the record of that upload or by `GRAILS_PUBLISH_DEPLOYMENT_ID` |
+| `closeSonatypeStagingRepository` | part of `publish` / `uploadPublications` |
+| `releaseSonatypeStagingRepository`, `closeAndReleaseSonatypeStagingRepository` | `releasePublications` |
+| dropping a staging repository with `curl` or in the Nexus UI | `dropPublications` |
+| `publishMavenPublicationToMavenRepository`, `publishAllPublicationsToMavenRepository` | `publish` (or `uploadPublications`); the publications are staged by `publish<Publication>PublicationToGrailsStagingRepository` |
+| several builds finding one staging repository by `NEXUS_PUBLISH_DESCRIPTION` | the builds stage into one `GRAILS_PUBLISH_STAGING_DIRECTORY`, and the last one uploads |
 
-`SIGNING_PASSPHRASE` (or `signing.password`) is the passphrase of the key for 1 and 2; a key without a passphrase
-needs none. `SIGNING_KEY` is optional for 1, where it selects a subkey.
+Other changes:
 
-Signing in process needs no `gpg` installation and is faster, since no process is started for every file. The `gpg`
-command is for keys that cannot be exported, such as a key on a hardware token; in a CI environment a key can be
-imported with `echo "${{ secrets.MY_GPG_KEY }}" | gpg --batch --import`.
+- A release to Nexus that is published with `publish` is closed by it. Releasing is always a separate task.
+- `NEXUS_PUBLISH_URL` and, for snapshots, `NEXUS_PUBLISH_SNAPSHOT_URL` have no default: the plugin never chooses a
+  location to publish to.
+- Publishing to Maven Central through its compatibility service for the old staging API
+  (`https://ossrh-staging-api.central.sonatype.com/service/local/` as `NEXUS_PUBLISH_URL`) keeps working with
+  `NEXUS_PUBLISH`. `CENTRAL_PUBLISH` uses the Publisher API of Maven Central directly instead, which can drop a
+  deployment reliably; switching is a change of `releasePublishType` and of the variable names of the credentials.
+- `MAVEN_PUBLISH_URL` is an `https` URL (or `http`, see below), a `file:` URL or a directory. The other transports of
+  Gradle's own repositories (`s3://`, `gcs://`, `sftp://`) are not supported.
+- A release is signed in process from `SIGNING_SECRET_KEY` or `SIGNING_KEYRING`; a key without a passphrase works
+  with both. The `gpg` command is no longer used when neither is set: a build that signs with it sets
+  `GRAILS_PUBLISH_SIGN_WITH_GPG=true` next to `SIGNING_KEY`.
+- A published project needs a `version` of its own. The `projectVersion` property is no longer read by the plugin, and
+  nothing is published with the version `unspecified`.
+- A sources or javadoc jar with nothing in it fails the upload.
+- An additional publication whose component contains class or resource directories fails when the project is
+  published, no longer whenever it is built.
+- The plugin requires Gradle 9.
 
-A keyring file can be created with `gpg --keyring secring.gpg --export-secret-keys > ./secring.gpg`. For CI
-environments, it is often stored in base64 format as a secret and decoded at runtime into a local file. The key id can
-be found with `gpg --list-keys --keyid-format short | grep -Eo '[A-F0-9]{8}' | head -n 1`.
+Development Setup
+---
+If obtaining the source from the source distribution and you intend to build from source, you also need to download and install Gradle and use it to execute the bootstrap step so the correct version of Gradle is used. This command will bootstrap gradle: 
 
-Other cases:
+```shell
+gradle -p gradle-bootstrap
+```
 
-- **An unsigned release.** Set `GRAILS_PUBLISH_SIGN=false` (or the property `grailsPublishSign`). Maven Central does
-  not accept unsigned releases.
-- **A build with its own signing configuration.** A build that chooses its signatory itself, for example with
-  `signing { useInMemoryPgpKeys(...) }` or `signing { useGpgCmd() }`, is left as it is; the plugin still signs every
-  publication of a release with it.
-- **Snapshots** are never signed.
+Building
+---
+Building runs the functional tests, which require Docker (as the grails-core build does): one of them releases an
+example project from inside a container to prove signing with the `gpg` command in an isolated environment. No other
+tool is needed on the machine; keys and certificates are generated by the tests themselves. To build this project,
+execute the following command:
+
+```shell
+./gradlew clean build
+```
+
+Publishing Locally
+---
+This project can be published to your local Maven repository by running:
+
+```shell
+./gradlew publishToMavenLocal
+```
 
 Grails Publish Release Verification
 ---

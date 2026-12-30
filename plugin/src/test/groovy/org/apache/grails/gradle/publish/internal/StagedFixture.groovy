@@ -132,6 +132,27 @@ class StagedFixture {
         this
     }
 
+    /** Replaces a staged file with a real jar holding the given entries (a path ending in a slash is a directory) */
+    StagedFixture jar(String path, List<String> entries) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream()
+        new java.util.zip.ZipOutputStream(bytes).withCloseable { zip ->
+            entries.each { String entry ->
+                zip.putNextEntry(new java.util.zip.ZipEntry(entry))
+                if (!entry.endsWith('/')) {
+                    zip.write("content of ${entry}".getBytes('UTF-8'))
+                }
+                zip.closeEntry()
+            }
+        }
+        Path target = directory.resolve(path)
+        Files.createDirectories(target.parent)
+        Files.write(target, bytes.toByteArray())
+        ['md5', 'sha1', 'sha256', 'sha512'].each { String extension ->
+            Files.write(directory.resolve("${path}.${extension}"), Checksums.of(bytes.toByteArray(), extension).getBytes('UTF-8'))
+        }
+        this
+    }
+
     File toFile() {
         directory.toFile()
     }

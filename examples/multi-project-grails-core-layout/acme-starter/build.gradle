@@ -18,8 +18,7 @@
  */
 
 // A dependency-only "starter": no sources, an (almost) empty jar, and a pom that pulls in the framework modules with
-// versions resolved from the BOM. It still publishes a sources and a javadoc jar, empty as they are: Maven Central
-// requires both next to every jar.
+// versions resolved from the BOM.
 plugins {
     // needed for the dependency configurations
     id 'java-library'
@@ -42,4 +41,18 @@ dependencies {
     api platform(project(':acme-bom'))
     api project(':acme-core')
     api 'org.apache.commons:commons-lang3'
+}
+
+// There is nothing to document or package as sources; a disabled task drops its artifact from the publication.
+// The Grails Publish plugin registers these jars itself once the project is evaluated; registering them here makes
+// the tasks available to this build script (this is what the grails-core compile conventions do).
+java {
+    withSourcesJar()
+    withJavadocJar()
+}
+tasks.named('javadocJar') {
+    enabled = false
+}
+tasks.named('sourcesJar') {
+    enabled = false
 }

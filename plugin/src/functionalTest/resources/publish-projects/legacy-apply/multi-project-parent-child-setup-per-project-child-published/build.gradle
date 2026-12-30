@@ -33,9 +33,6 @@ allprojects {
     }
 }
 
-version = projectVersion
-group = 'org.grails.example'
-
 apply plugin: 'java-library'
 apply plugin: 'groovy'
 

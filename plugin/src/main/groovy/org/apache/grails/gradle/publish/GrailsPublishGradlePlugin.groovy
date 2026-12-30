@@ -141,6 +141,9 @@ class GrailsPublishGradlePlugin implements Plugin<Project> {
     /** Set to false to publish a release without signing it */
     public static String SIGN_VARIABLE = 'GRAILS_PUBLISH_SIGN'
     public static String SIGN_PROPERTY = 'grailsPublishSign'
+    /** Set to true to sign releases with the local gpg command, for a key that cannot be given to the build */
+    public static String SIGN_WITH_GPG_VARIABLE = 'GRAILS_PUBLISH_SIGN_WITH_GPG'
+    public static String SIGN_WITH_GPG_PROPERTY = 'grailsPublishSignWithGpg'
     public static String MAVEN_PUBLISH_PLUGIN_ID = 'maven-publish'
     public static String SIGNING_PLUGIN_ID = 'signing'
     public static String ENVIRONMENT_VARIABLE_BASED_RELEASE = 'GRAILS_PUBLISH_RELEASE'
@@ -340,8 +343,9 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
     }
 
     /**
-     * Sets up how a release is signed. Signing in process is preferred: it needs no gpg installation and starts no
-     * process per file. The gpg command remains for keys that cannot be exported, such as those on a hardware token.
+     * Sets up how a release is signed. A release is signed in process: that needs no gpg installation and starts no
+     * process per file. The gpg command is only used when the build asks for it (GRAILS_PUBLISH_SIGN_WITH_GPG), for
+     * keys that cannot be exported, such as those on a hardware token; the plugin never falls back to it on its own.
      * A build that chose how to sign itself (signing { useGpgCmd() } and the like), before or after applying this
      * plugin, is left alone.
      */
@@ -352,7 +356,12 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
         final String signingPassphrase = findProjectProperty(project, 'signing.password') ?: environmentVariable(project, 'SIGNING_PASSPHRASE')
         final String secringFile = findProjectProperty(project, 'signing.secretKeyRingFile') ?: environmentVariable(project, 'SIGNING_KEYRING')
         final boolean inMemorySigning = signingSecretKey
-        final boolean localSigning = !inMemorySigning && !secringFile
+        // not the Elvis operator: a property set to the Boolean false must not fall through to the environment variable
+        final Object gpgProperty = findProjectProperty(project, SIGN_WITH_GPG_PROPERTY)
+        final Object gpgValue = gpgProperty != null ? gpgProperty : environmentVariable(project, SIGN_WITH_GPG_VARIABLE)
+        final boolean gpgRequested = gpgValue != null && gpgValue.toString().trim().equalsIgnoreCase('true')
+        final boolean localSigning = !inMemorySigning && !secringFile && gpgRequested
+        final boolean noKey = !inMemorySigning && !secringFile && !gpgRequested
         final SigningExtension signing = project.extensions.getByType(SigningExtension)
         final boolean buildConfigured = signing.signatories.getClass() != PgpSignatoryProvider
         boolean gpgKeyMissing = false
@@ -365,13 +374,16 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             } else if (inMemorySigning) {
                 lifecycleOncePerBuild(project, "A signing key (${SIGNING_SECRET_KEY_VARIABLE}) has been specified. Using java to sign.")
                 signing.useInMemoryPgpKeys(signingKeyId ?: null, signingSecretKey, signingPassphrase ?: '')
+            } else if (noKey) {
+                // nothing is set up: the sign tasks fail with what to configure, unless the build sets up signing later
+                LOG.info('No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified for {}', project)
             } else if (localSigning) {
-                lifecycleOncePerBuild(project, 'No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.')
+                lifecycleOncePerBuild(project, "No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified, and ${SIGN_WITH_GPG_VARIABLE} is set. Using the local gpg command to sign.")
                 if (signingKeyId) {
                     extraProperties.set('signing.keyId', signingKeyId)
                     extraProperties.set('signing.gnupg.keyName', signingKeyId)
                 }
-                // the plugin only falls back to the gpg command for a key that was named
+                // the gpg command is only used for a key that was named
                 gpgKeyMissing = !signingKeyId && !findProjectProperty(project, 'signing.gnupg.keyName')
                 signing.useGpgCmd()
             } else {
@@ -391,8 +403,9 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             task.doFirst { Task signTask ->
                 // asked when the task runs: by then the build may have chosen its own way of signing
                 if (keyMissing || ((Sign) signTask).signatory == null) {
-                    throw new InvalidUserDataException('A signing key is required to sign a release. Set SIGNING_KEY to the id of the key ' +
-                            '(with SIGNING_KEYRING, or for the local gpg command), or SIGNING_SECRET_KEY to an armored private key. ' +
+                    throw new InvalidUserDataException('A signing key is required to sign a release. Set SIGNING_SECRET_KEY to an armored private key, ' +
+                            'or SIGNING_KEYRING to a keyring file with SIGNING_KEY as the id of the key. To sign with the local gpg command instead, ' +
+                            "set ${SIGN_WITH_GPG_VARIABLE}=true with SIGNING_KEY as the id of the key. " +
                             'Set GRAILS_PUBLISH_SIGN=false to publish the release unsigned, or GRAILS_PUBLISH_RELEASE=false to publish a snapshot.')
                 }
             }
@@ -1558,20 +1571,6 @@ Note: properties are read as Gradle properties (the root project's gradle.proper
             jar.archiveClassifier.set('tests')
             jar.group = BUILD_GROUP
         }
-
-        // TODO: Revisit this as an optional feature instead of forced, see @PendingFeature test case
-        // it's valid to publish boms, profiles, and projects that export only dependencies without any code
-        // so for now remove this and let the maven publish plugin fail if conditions aren't met
-//        SourceSetContainer sourceSets = findSourceSets(project)
-//        Collection<SourceSet> publishedSources = sourceSets.matching { SourceSet sourceSet ->
-//            (
-//                    project.extensions.findByType(GrailsPublishExtension).publishTestSources ||
-//                            sourceSet.name != SourceSet.TEST_SOURCE_SET_NAME
-//            ) && !sourceSet.allSource.isEmpty()
-//        }
-//        if (!publishedSources) {
-//            throw new RuntimeException("Cannot apply Grails Publish Plugin. Project ${project.name} does not have anything to publish.")
-//        }
     }
 
     /** A project that documents itself with groovydoc must not have it disabled when it is published */

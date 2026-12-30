@@ -70,8 +70,8 @@ Project shapes
 | [kotlin-dsl](kotlin-dsl)                                         | Configuring the plugin from a `build.gradle.kts` build script (`setLicense`, `developer { }`, `organization { }`).                                                                               |
 | [multi-project-root-configured](multi-project-root-configured)   | The plugin applied and configured for every subproject from a `subprojects { }` block of the root build script; project dependencies; the `testRepositoryPath` repository and its aggregate task. |
 | [multi-project-per-subproject](multi-project-per-subproject)     | Each subproject applying the plugin in its own `plugins { }` block: which projects are published is decided in those projects. The root project applies and configures nothing.              |
-| [multi-project-isolated](multi-project-isolated)                 | The same with Gradle's Isolated Projects enabled: the root project applies `org.apache.grails.gradle.grails-publish-root`, and a subproject that does not apply the plugin is not published.     |
-| [multi-project-grails-core-layout](multi-project-grails-core-layout) | The layout of the grails-core build: the root applies the plugin to allow-listed subprojects before their own build scripts run; a shared convention script configures the extension; a Groovy module with `java-test-fixtures`, a BOM constraining the sibling modules (versions rewritten to Maven properties), a dependency-only starter (which still publishes its sources and javadoc jars, as Maven Central requires), a Gradle plugin; a root aggregate task for the test repository; and a standalone `consumer/` build resolving everything that was published. |
+| [multi-project-isolated](multi-project-isolated)                 | The same with Gradle's Isolated Projects enabled, which is the only kind of build whose root project applies `org.apache.grails.gradle.grails-publish-root` itself (every other build gets it automatically); a subproject that does not apply the plugin is not published.     |
+| [multi-project-grails-core-layout](multi-project-grails-core-layout) | The layout of the grails-core build: the root applies the plugin to allow-listed subprojects before their own build scripts run; a shared convention script configures the extension; a Groovy module with `java-test-fixtures`, a BOM constraining the sibling modules (versions rewritten to Maven properties), a dependency-only starter (which disables its sources and javadoc jars, so they are not published), a Gradle plugin; a root aggregate task for the test repository; and a standalone `consumer/` build resolving everything that was published. |
 | [extended-plugin](extended-plugin)                               | A subclass of the plugin overriding `getDefaultExtraArtifact` / `getDefaultClassifier` to publish an extra `-profile.yml` artifact, the way the Grails profile publishing plugin does.          |
 | [bom](bom)                                                       | A `java-platform` bill of materials: a pom only publication that keeps its `dependencyManagement` section, with a `pomCustomization`.                                                            |
 | [grails-plugin](grails-plugin)                                   | A project with a `META-INF/grails-plugin.xml` descriptor, published as the extra `-plugin.xml` artifact (classifier `plugin`).                                                                    |
@@ -110,7 +110,7 @@ API. The signed ones verify the signatures with the key the test generated.
 | snapshot forced by the environment| Maven repository                        | `GRAILS_PUBLISH_RELEASE=false` with a release version                                                            | the release version is published unsigned                                                    |
 | any                               | local Maven repository (`~/.m2`)        | `./gradlew publishToMavenLocal` or its alias `./gradlew install`                                                 | artifacts in the local repository; no remote repository is involved                          |
 | release, signing disabled         | local Maven repository                  | `publishToMavenLocal` with the `Sign` tasks disabled                                                             | the reproducible build check of grails-core: a release version, published locally, unsigned |
-| release, in a clean container     | Nexus 2 staging repository, signed by `gpg` | `SIGNING_KEY` without a key or keyring, the key in the gpg keyring. `ContainerizedReleaseSpec`: a Gradle + gpg image (built with Testcontainers) imports a throwaway key and runs the release | the gpg command path in an isolated environment                                              |
+| release, in a clean container     | Nexus 2 staging repository, signed by `gpg` | `GRAILS_PUBLISH_SIGN_WITH_GPG=true` and `SIGNING_KEY`, the key in the gpg keyring. `ContainerizedReleaseSpec`: a Gradle + gpg image (built with Testcontainers) imports a throwaway key and runs the release | the gpg command path in an isolated environment                                              |
 
 Signing (see `SigningScenariosSpec`): an armored key in `SIGNING_SECRET_KEY`, with or without a passphrase and key id;
 a keyring file in `SIGNING_KEYRING`, with or without a passphrase; the `gpg` command; `GRAILS_PUBLISH_SIGN=false`; and
@@ -124,11 +124,14 @@ Things to know
 --------------
 
 - **Signing** applies to releases only. Release artifacts are signed in process with the key in
-  `SIGNING_SECRET_KEY`, or else the keyring file in `SIGNING_KEYRING`, and with the local `gpg` command otherwise.
+  `SIGNING_SECRET_KEY`, or else the keyring file in `SIGNING_KEYRING`. The local `gpg` command is only used when the
+  build asks for it with `GRAILS_PUBLISH_SIGN_WITH_GPG=true`.
 - **Multi-project builds.** A project is published if it applies the plugin, wherever that happens: in its own build
   script, or from a `subprojects { }` block of the root. The root project needs no plugin, version or group for
-  publishing; the first project applying the plugin gives it the tasks that upload, release and drop. With Isolated
-  Projects, the root project applies `org.apache.grails.gradle.grails-publish-root` itself.
+  publishing; the first project applying the plugin gives it the tasks that upload, release and drop, by applying
+  the plugin `org.apache.grails.gradle.grails-publish-root` to it. Do not copy that id into a root build script: only
+  a build with Isolated Projects enabled, where a project may not apply a plugin to another, writes it itself (the
+  `multi-project-isolated` example).
 - **All or one.** `./gradlew publish` uploads every publishing project of the build together, as one release;
   `./gradlew :core:publish` publishes that project on its own, and `:core:releasePublications` or
   `:core:dropPublications` then act on that release.
@@ -141,14 +144,17 @@ Things to know
   `grailsPublish.pluginDescriptor` (`grails-plugin/build.gradle`).
 - **Kotlin DSL.** `license { }` and `developers = [:]` are Groovy closures and map based shorthands; from Kotlin use
   `setLicense("Apache-2.0")` (or `license.name`/`license.url`), `developer { }` and `organization { }`.
-- **Applying from the root.** When the root build script applies the plugin to subprojects (as grails-core does) no
-  subproject has a version yet, so the snapshot/release decision comes from the `projectVersion` Gradle property; the
-  plugin logs this. A `gradle/*.gradle` script plugin cannot import `GrailsPublishExtension` (classes from a
+- **Applying from the root.** The root build script can apply the plugin to subprojects (as grails-core does), or
+  each subproject can apply it itself; the build publishes the same either way, and the functional tests run the
+  grails-core layout both ways. No subproject has a version when the root applies the plugin, which is fine: the
+  plugin reads the version once the subproject is evaluated, and fails if it has none by then. A `gradle/*.gradle` script plugin cannot import `GrailsPublishExtension` (classes from a
   `plugins { }` block are not visible to script plugins), so configure the extension by name:
   `extensions.configure('grailsPublish') { it... }`, or use a binary convention plugin.
-- **Dependency-only projects.** A project without sources still publishes a sources and a javadoc jar, which Maven
-  Central requires next to every jar; they are simply empty. A release that lacks one is refused before it is
-  uploaded to Maven Central, with every missing file listed.
+- **Dependency-only projects.** A sources or javadoc jar with nothing in it fails the upload, whatever the target: a
+  project is published with its sources and its documentation. A project that has neither, such as a starter that
+  only declares dependencies, disables its `sourcesJar` and `javadocJar` tasks, which takes the two jars out of the
+  publication. Maven Central requires both next to every jar, so such a project cannot be released to Maven Central
+  directly: that release is refused before it is uploaded, with every missing file listed.
 - **Test fixtures.** A `java-test-fixtures` project publishes its fixtures as the `<artifactId>-test-fixtures`
   capability variant. Versions of fixture-only dependencies are resolved from the test fixtures classpaths, in the
   pom and in the Gradle module metadata.

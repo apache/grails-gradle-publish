@@ -135,7 +135,7 @@ class SupportedScenariosSpec extends Specification {
     def 'no supported scenario is left pending'() {
         expect: 'a pending feature is a scenario the plugin does not support, and says why'
         (functionalTests =~ /@PendingFeature(\([^)]*\))?\s*\n\s*(?:\/\/[^\n]*\n\s*)*def ["']([^"']+)["']/).collect { List<String> match -> match[2] } ==
-                ['project without sources fails grailsPublish apply']
+                []
     }
 
     def 'the tasks of the Nexus publish plugin the plugin used to wrap are only mentioned where the README explains the upgrade'() {

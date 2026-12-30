@@ -53,6 +53,25 @@ class StagedRepositorySpec extends Specification {
         staged.files*.path.contains('org/example/plugins/web/1.0.0/web-1.0.0.pom.asc')
     }
 
+    def 'a sources or javadoc jar is empty when it holds nothing but what is under META-INF - #description'() {
+        given:
+        StagedFixture staged = fixture().release('org.example', 'core', '1.0.0')
+        staged.jar('org/example/core/1.0.0/core-1.0.0.jar', ['META-INF/MANIFEST.MF'])
+        staged.jar('org/example/core/1.0.0/core-1.0.0-sources.jar', sources)
+        staged.jar('org/example/core/1.0.0/core-1.0.0-javadoc.jar', javadoc)
+
+        expect: 'the jar of the classes is not judged: a project may only declare dependencies'
+        StagedRepository.scan([staged.toFile()]).emptySourcesAndJavadocJars*.name == empty
+
+        where:
+        description               | sources                                             | javadoc                                  | empty
+        'both have content'       | ['META-INF/MANIFEST.MF', 'org/example/Core.groovy'] | ['META-INF/MANIFEST.MF', 'index.html']   | []
+        'only a manifest'         | ['META-INF/', 'META-INF/MANIFEST.MF']               | ['META-INF/MANIFEST.MF', 'index.html']   | ['core-1.0.0-sources.jar']
+        'only directories'        | ['META-INF/MANIFEST.MF', 'org/', 'org/example/']    | ['META-INF/MANIFEST.MF']                 | ['core-1.0.0-javadoc.jar', 'core-1.0.0-sources.jar']
+        'no entries at all'       | []                                                  | ['index.html']                           | ['core-1.0.0-sources.jar']
+        'a license under META-INF' | ['META-INF/MANIFEST.MF', 'META-INF/LICENSE']       | ['META-INF/MANIFEST.MF', 'index.html']   | ['core-1.0.0-sources.jar']
+    }
+
     def 'a snapshot is recognised by its version, whatever its timestamped file names'() {
         when:
         StagedRepository staged = StagedRepository.scan([fixture().snapshot('org.example', 'core', '1.0.0-SNAPSHOT').toFile()])

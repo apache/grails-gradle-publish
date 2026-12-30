@@ -22,9 +22,6 @@ plugins {
     id 'org.apache.grails.gradle.grails-publish' apply false
 }
 
-version = projectVersion
-group = 'org.grails.example'
-
 subprojects {
     apply plugin: 'java-library'
     apply plugin: 'groovy'

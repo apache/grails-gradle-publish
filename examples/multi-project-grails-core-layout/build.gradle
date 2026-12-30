@@ -20,15 +20,15 @@
 // The layout of the grails-core build: the root build script applies the Grails Publish plugin to the published
 // subprojects from a name allow list. That happens before each subproject's own build script runs, so at that
 // point no component plugin (groovy, java-platform, java-gradle-plugin) is applied yet and no version is set; the
-// plugin falls back to the `projectVersion` Gradle property to decide between snapshot and release. Each subproject
-// then applies its own component plugin and `gradle/publish-conventions.gradle` configures the `grailsPublish`
-// extension the root created, the way a convention plugin would.
+// plugin reads both once the subproject is evaluated. Each subproject then applies its own component plugin, sets
+// its version, and `gradle/publish-conventions.gradle` configures the `grailsPublish` extension, the way a
+// convention plugin would.
+//
+// Applying the plugin here is a choice, not a need: each subproject can apply it in its own `plugins` block instead,
+// and the build publishes the same. The functional tests run this example both ways.
 plugins {
     id 'org.apache.grails.gradle.grails-publish' apply false
 }
-
-version = projectVersion
-group = 'org.grails.example'
 
 def publishedProjects = [
         'acme-core',
@@ -39,8 +39,6 @@ def publishedProjects = [
 
 subprojects {
     if (name in publishedProjects) {
-        // Applied here, from the root project, the way the grails-core build does; a subproject can just as well
-        // apply the plugin in its own build script (see the multi-project-per-subproject example)
         apply plugin: 'org.apache.grails.gradle.grails-publish'
     }
 }

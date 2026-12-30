@@ -38,9 +38,6 @@ allprojects {
     }
 }
 
-version = projectVersion
-group = 'org.grails.example'
-
 dependencies {
     implementation "org.apache.groovy:groovy:$groovyVersion"
 }

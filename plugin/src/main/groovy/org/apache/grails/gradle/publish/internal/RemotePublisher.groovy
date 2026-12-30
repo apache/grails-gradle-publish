@@ -88,6 +88,13 @@ class RemotePublisher implements Closeable {
             throw new InvalidUserDataException('Nothing is staged for upload. Run the `stagePublications` task of the projects to publish ' +
                     '(the `publish` task does), and check that the Grails Publish plugin is applied to them.')
         }
+        List<StagedFile> emptyJars = staged.emptySourcesAndJavadocJars
+        if (emptyJars) {
+            throw new InvalidUserDataException("Nothing is uploaded: ${emptyJars.size() == 1 ? 'this jar has' : 'these jars have'} nothing in ${emptyJars.size() == 1 ? 'it' : 'them'}:\n" +
+                    emptyJars.collect { StagedFile file -> "  ${file.path}" }.join('\n') + '\n' +
+                    'A project is published with its sources and its documentation. Check that the project has sources, and that its ' +
+                    'groovydoc or javadoc task is enabled and produces documentation.')
+        }
         boolean release = isRelease(staged)
         PublishType type = release ? configuration.releasePublishType : configuration.snapshotPublishType
         LOG.lifecycle('Publishing {} module{} as a {} with {}', staged.modules.size(), staged.modules.size() == 1 ? '' : 's',

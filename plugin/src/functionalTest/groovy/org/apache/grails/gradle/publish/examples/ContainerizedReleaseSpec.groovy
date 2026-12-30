@@ -99,6 +99,8 @@ class ContainerizedReleaseSpec extends ExampleProjectSpecification {
         when: 'the release is published from inside the container'
         Map<String, String> environment = nexus.environmentFor(HOST) + [
                 SIGNING_KEY                            : key.keyId,
+                // the gpg command is only used when the build asks for it
+                GRAILS_PUBLISH_SIGN_WITH_GPG           : 'true',
                 ORG_GRADLE_PROJECT_grailsPublishVersion: System.getProperty('grailsGradlePluginVersion'),
                 ORG_GRADLE_PROJECT_groovyVersion       : System.getProperty('groovyVersion'),
                 ORG_GRADLE_PROJECT_projectVersion      : RELEASE_VERSION,
@@ -121,7 +123,7 @@ class ContainerizedReleaseSpec extends ExampleProjectSpecification {
 
         and:
         build.stdout.contains('Signing is enabled due to release configuration.')
-        build.stdout.contains('No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.')
+        build.stdout.contains('No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified, and GRAILS_PUBLISH_SIGN_WITH_GPG is set. Using the local gpg command to sign.')
         build.stdout.contains('BUILD SUCCESSFUL')
         nexus.createdStagingRepositoryDescriptions == [description]
         nexus.stagingRepositoryState == 'closed'

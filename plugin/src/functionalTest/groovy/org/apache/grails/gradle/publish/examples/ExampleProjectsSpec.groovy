@@ -404,16 +404,33 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         normalizedXml(publishedFile(marker, '.pom')).contains('<dependency><groupId>org.grails.example</groupId><artifactId>gradle-plugin</artifactId><version>1.0.0-SNAPSHOT</version></dependency>')
     }
 
-    def "multi-project-grails-core-layout: the plugin applied from the root to allow-listed subprojects publishes every project type"() {
+    /** The grails-core layout as it is (the root applies the plugin), or with each subproject applying the plugin itself */
+    private GradleRunner setupGrailsCoreLayout(String applied) {
+        GradleRunner runner = setupExample('multi-project-grails-core-layout')
+        if (applied == 'in each subproject') {
+            File rootBuild = new File(runner.projectDir, 'build.gradle')
+            String applyFromRoot = "        apply plugin: 'org.apache.grails.gradle.grails-publish'\n"
+            assert rootBuild.text.contains(applyFromRoot)
+            rootBuild.text = rootBuild.text.replace(applyFromRoot, '')
+            ['acme-core', 'acme-bom', 'acme-starter', 'acme-gradle-plugin'].each { String name ->
+                File build = new File(runner.projectDir, "${name}/build.gradle")
+                assert build.text.count('\nplugins {\n') == 1
+                build.text = build.text.replace('\nplugins {\n', "\nplugins {\n    id 'org.apache.grails.gradle.grails-publish'\n")
+            }
+        }
+        runner
+    }
+
+    def "multi-project-grails-core-layout: the plugin applied #applied publishes every project type"() {
         given:
         Path repository = createTempRepository('maven-publish')
-        GradleRunner runner = setupExample('multi-project-grails-core-layout')
+        GradleRunner runner = setupGrailsCoreLayout(applied)
         runner = setGradleProperty('mavenPublishUrl', repository.toString(), runner)
 
         when:
         BuildResult result = run(runner, 'publish')
 
-        then: 'every project type publishes (the snapshot state came from the projectVersion property, as no project had a version when the plugin was applied)'
+        then: 'every project type publishes'
         result.task(':acme-core:publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
         result.task(':acme-bom:publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
         result.task(':acme-starter:publishMavenPublicationToGrailsStagingRepository').outcome == TaskOutcome.SUCCESS
@@ -450,9 +467,9 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         bomPom.contains('<acme-core.version>1.0.0-SNAPSHOT</acme-core.version>')
         bomPom.contains('<commons-lang3.version>3.17.0</commons-lang3.version>')
 
-        and: 'the dependency-only starter publishes its sources and javadoc jars too, with the BOM managed versions in its pom'
+        and: 'the dependency-only starter publishes without sources or javadoc, with the BOM managed versions in its pom'
         Path starter = moduleDirectory(repository, 'acme-starter', VERSION)
-        ['-sources.jar', '-javadoc.jar'].every { String suffix -> publishedFileNames(starter).any { it.endsWith(suffix) } }
+        !publishedFileNames(starter).any { it.endsWith('-sources.jar') || it.endsWith('-javadoc.jar') }
         String starterPom = normalizedXml(publishedFile(starter, '.pom'))
         starterPom.contains('<dependency><groupId>org.grails.example</groupId><artifactId>acme-core</artifactId><version>1.0.0-SNAPSHOT</version><scope>compile</scope></dependency>')
         starterPom.contains('<dependency><groupId>org.apache.commons</groupId><artifactId>commons-lang3</artifactId><version>3.17.0</version><scope>compile</scope></dependency>')
@@ -486,9 +503,12 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         consumed.output.contains('Hello from the Acme Gradle plugin')
         consumed.output.contains('runtimeClasspath: [acme-core-1.0.0-SNAPSHOT.jar, acme-starter-1.0.0-SNAPSHOT.jar, commons-lang3-3.17.0.jar, groovy-4.0.28.jar]')
         consumed.output.contains('testCompileClasspath: [acme-core-1.0.0-SNAPSHOT-test-fixtures.jar, acme-core-1.0.0-SNAPSHOT.jar, acme-starter-1.0.0-SNAPSHOT.jar, commons-lang3-3.17.0.jar]')
+
+        where:
+        applied << ['from the root', 'in each subproject']
     }
 
-    def "multi-project-grails-core-layout: a release is staged the way the grails-core workflow stages it"() {
+    def "multi-project-grails-core-layout: a release is staged the way the grails-core workflow stages it - the plugin applied #applied"() {
         given:
         String version = '3.0.0'
         TestSigningKey key = TestSigningKey.generate()
@@ -496,7 +516,7 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         String description = "multi-project-grails-core-layout:${version}"
         MockNexus nexus = startNexus(description)
 
-        GradleRunner runner = setupExample('multi-project-grails-core-layout')
+        GradleRunner runner = setupGrailsCoreLayout(applied)
         runner = setGradleProperty('projectVersion', version, runner)
         runner = withEnvironment(runner, nexus.environment + [
                 GRAILS_PUBLISH_RELEASE: 'true',
@@ -526,7 +546,7 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         [
                 'acme-core'         : ['.jar', '-sources.jar', '-javadoc.jar', '-test-fixtures.jar', '.pom', '.module'],
                 'acme-bom'          : ['.pom', '.module'],
-                'acme-starter'      : ['.jar', '-sources.jar', '-javadoc.jar', '.pom', '.module'],
+                'acme-starter'      : ['.jar', '.pom', '.module'],
                 'acme-gradle-plugin': ['.jar', '-sources.jar', '-javadoc.jar', '.pom', '.module'],
         ].every { String name, List<String> suffixes ->
             suffixes.every { String suffix ->
@@ -537,7 +557,11 @@ class ExampleProjectsSpec extends ExampleProjectSpecification {
         }
         String marker = "org/grails/example/acme/org.grails.example.acme.gradle.plugin/${version}/org.grails.example.acme.gradle.plugin-${version}.pom"
         key.verifies(uploads[marker], uploads["${marker}.asc" as String])
+        !uploads.keySet().any { it.contains('acme-starter') && (it.endsWith('-sources.jar') || it.endsWith('-javadoc.jar')) }
         nexus.unmatchedRequests.isEmpty()
+
+        where:
+        applied << ['from the root', 'in each subproject']
     }
 
     def "extended-plugin: a subclass of the plugin publishes its own extra artifact"() {

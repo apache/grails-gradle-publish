@@ -24,7 +24,6 @@ import groovy.xml.XmlSlurper
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
 import org.gradle.testkit.runner.UnexpectedBuildFailure
-import spock.lang.PendingFeature
 
 import java.nio.file.Files
 import java.nio.file.Path
@@ -626,44 +625,6 @@ class GrailsPublishPluginSpec extends GradleSpecification {
         bf.buildResult.output.contains("Grails Publish Plugin requires the Java Platform or Java Plugin to be applied to the project.")
     }
 
-    @PendingFeature
-    // because it could be valid to publish only dependencies, sources may not exist. disable this test for now
-    def "project without sources fails grailsPublish apply"() {
-        given:
-        Path projectDir = createProjectDir("invalid-sources")
-
-        GradleRunner runner = setupProject(projectDir)
-
-        projectDir.resolve("settings.gradle").toFile().text = """
-            rootProject.name = 'invalid-sources'
-        """
-
-        projectDir.resolve('build.gradle').toFile().text = """
-            buildscript {
-                repositories {
-                    maven { url = System.getenv('LOCAL_MAVEN_PATH') }
-                    maven { url = 'https://repo.grails.org/grails/restricted' }                    
-                    maven { url = 'https://repository.apache.org/content/groups/snapshots' }
-                }
-                dependencies {
-                    classpath "org.apache.grails.gradle:grails-publish:\$grailsGradlePluginVersion"
-                }
-            }
-            
-            version = "0.0.1"
-            
-            apply plugin: 'java'
-            apply plugin: 'org.apache.grails.gradle.grails-publish'
-        """
-
-        when:
-        executeTask("assemble", runner)
-
-        then:
-        UnexpectedBuildFailure bf = thrown(UnexpectedBuildFailure)
-        bf.buildResult.output.contains("Cannot apply Grails Publish Plugin. Project invalid-sources does not have anything to publish.")
-    }
-
     def "project with environment variable based snapshot or release detection - is snapshot"() {
         given:
         GradleRunner runner = setupTestResourceProject('legacy-apply', 'multi-project-no-subproject-build-gradle-publish-all')
@@ -721,7 +682,8 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
         where:
         description                        | environment                      | messages
-        'with the gpg command'             | [:]                              | ['Signing is enabled due to release configuration.', 'No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.']
+        'with the gpg command'             | [GRAILS_PUBLISH_SIGN_WITH_GPG: 'true'] | ['Signing is enabled due to release configuration.', 'No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified, and GRAILS_PUBLISH_SIGN_WITH_GPG is set. Using the local gpg command to sign.']
+        'without a key'                    | [:]                              | ['Signing is enabled due to release configuration.']
         'with a keyring file'              | [SIGNING_KEYRING: 'secring.gpg'] | ['Signing is enabled due to release configuration.', 'Keyring file has been specified. Using java to sign.']
         'released by environment variable' | [GRAILS_PUBLISH_RELEASE: 'true'] | ['Environment Variable `GRAILS_PUBLISH_RELEASE` detected - using variable instead of project version.', 'Signing is enabled due to release configuration.']
     }
@@ -745,7 +707,7 @@ class GrailsPublishPluginSpec extends GradleSpecification {
 
         where:
         description                                | gradleProperties                      | environment                       | messages
-        'a release published with MAVEN_PUBLISH'   | [releasePublishType: 'MAVEN_PUBLISH'] | [:]                               | ['Signing is enabled due to release configuration.', 'No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.']
+        'a release published with MAVEN_PUBLISH'   | [releasePublishType: 'MAVEN_PUBLISH'] | [GRAILS_PUBLISH_SIGN_WITH_GPG: 'true'] | ['Signing is enabled due to release configuration.', 'No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified, and GRAILS_PUBLISH_SIGN_WITH_GPG is set. Using the local gpg command to sign.']
         'a snapshot set by GRAILS_PUBLISH_RELEASE' | [:]                                   | [GRAILS_PUBLISH_RELEASE: 'false'] | ['Environment Variable `GRAILS_PUBLISH_RELEASE` detected - using variable instead of project version.']
     }
 

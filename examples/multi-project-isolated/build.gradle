@@ -21,8 +21,11 @@
 //
 // Each subproject that is published applies and configures the Grails Publish plugin in its own build script, and
 // the root project applies the root plugin, which provides the build wide tasks: uploadPublications,
-// releasePublications, dropPublications and publicationStatus. Without Isolated Projects the root plugin is applied
-// automatically by the first subproject applying the Grails Publish plugin; with it, the root project applies it.
+// releasePublications, dropPublications and publicationStatus.
+//
+// ONLY a build with Isolated Projects enabled writes the `plugins` block below. In every other build the first
+// subproject applying the Grails Publish plugin applies the root plugin to the root project, which then needs nothing
+// in its build script (see the multi-project-per-subproject example, which is this build without Isolated Projects).
 //
 // The root plugin finds what to upload through dependency resolution: the `internal` subproject, which does not
 // apply the Grails Publish plugin, is simply not published.

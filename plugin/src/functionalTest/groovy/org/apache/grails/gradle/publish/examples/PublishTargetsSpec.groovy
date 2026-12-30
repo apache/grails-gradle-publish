@@ -462,24 +462,31 @@ class PublishTargetsSpec extends ExampleProjectSpecification {
         !files.any { it.endsWith('.asc') }
     }
 
-    def "a release without a signing key fails before anything is published"() {
+    def "a release without a signing key fails before anything is published - #description"() {
         given:
         Path repository = createTempRepository('maven-publish')
         GradleRunner runner = setupExample(ARTIFACT_ID)
         runner = setGradleProperty('projectVersion', RELEASE_VERSION, runner)
         runner = setGradleProperty('releasePublishType', 'MAVEN_PUBLISH', runner)
-        runner = withEnvironment(runner, [MAVEN_PUBLISH_URL: repository.toUri().toString()])
+        runner = withEnvironment(runner, [MAVEN_PUBLISH_URL: repository.toUri().toString()] + environment)
 
         when:
         BuildResult result = runAndFail(runner, 'publish')
 
-        then:
-        result.output.contains('No signing key (SIGNING_SECRET_KEY) or keyring file (SIGNING_KEYRING) has been specified. Assuming the use of local gpgCommand to sign instead.')
+        then: 'the gpg command is never chosen by the plugin: it is only used when the build asks for it, for a key that is named'
+        result.output.contains('Using the local gpg command to sign.') == gpg
         result.output.contains('A signing key is required to sign a release.')
+        result.output.contains('To sign with the local gpg command instead, set GRAILS_PUBLISH_SIGN_WITH_GPG=true with SIGNING_KEY as the id of the key.')
         result.task(':signMavenPublication').outcome == TaskOutcome.FAILED
         result.task(':publishMavenPublicationToGrailsStagingRepository') == null
         result.task(':uploadPublications') == null
         !Files.exists(repository.resolve(EXAMPLE_GROUP_PATH))
+
+        where:
+        description                               | environment                            | gpg
+        'nothing about signing is configured'     | [:]                                    | false
+        'only the id of a key'                    | [SIGNING_KEY: 'ABCD1234']              | false
+        'the gpg command asked for without a key' | [GRAILS_PUBLISH_SIGN_WITH_GPG: 'true'] | true
     }
 
     def "GRAILS_PUBLISH_RELEASE=true publishes a snapshot version as a signed release"() {

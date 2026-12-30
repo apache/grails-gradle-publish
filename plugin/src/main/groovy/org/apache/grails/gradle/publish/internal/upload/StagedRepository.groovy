@@ -24,6 +24,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.stream.Collectors
 import java.util.stream.Stream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipException
+import java.util.zip.ZipFile
 
 /**
  * Everything staged for upload: the content of one or more local directories in Maven repository layout, as written
@@ -132,6 +135,26 @@ class StagedRepository {
         Set<String> paths = files*.path as Set<String>
         files.findAll { StagedFile file ->
             !file.signature && !file.metadata && file.checksumExtension == null && !paths.contains(file.path + '.asc')
+        }
+    }
+
+    /**
+     * The sources and javadoc jars that have nothing in them: no file other than what is under {@code META-INF}, which
+     * every jar has. Open source is published with its sources and its documentation, so such a jar is a mistake of
+     * the build (a disabled documentation task, a source set that is not picked up) and not something to publish.
+     */
+    List<StagedFile> getEmptySourcesAndJavadocJars() {
+        files.findAll { StagedFile file ->
+            (file.name.endsWith('-sources.jar') || file.name.endsWith('-javadoc.jar')) && hasNoContent(file.file)
+        }
+    }
+
+    private static boolean hasNoContent(Path jar) {
+        try (ZipFile zip = new ZipFile(jar.toFile())) {
+            return !zip.entries().any { ZipEntry entry -> !entry.directory && !entry.name.startsWith('META-INF/') }
+        } catch (ZipException ignored) {
+            // not an archive at all: not for this check to judge
+            return false
         }
     }
 }
