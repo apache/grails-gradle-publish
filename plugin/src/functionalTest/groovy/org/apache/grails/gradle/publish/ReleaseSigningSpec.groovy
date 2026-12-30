@@ -85,11 +85,11 @@ class ReleaseSigningSpec extends GradleSpecification {
 
         where:
         fixture                  | environment                              | sharedCoordinates | description
-        'simple-project'         | [:]                                      | false             | 'one publication'
+        'legacy-apply-library'         | [:]                                      | false             | 'one publication'
         'additional-publication-legacy-apply' | [:]                         | false             | 'an additional publication'
-        'gradle-plugin-project'  | [:]                                      | false             | 'Gradle plugin project, java-gradle-plugin applied last'
-        'gradle-plugin-project'  | [APPLY_JAVA_GRADLE_PLUGIN_FIRST: 'true'] | false             | 'Gradle plugin project, java-gradle-plugin applied first'
-        'gradle-plugin-project'  | [PUBLISH_SHARED_ARTIFACTS: 'true']       | true              | 'publications sharing artifacts'
+        'gradle-plugin-apply-order'  | [:]                                      | false             | 'Gradle plugin project, java-gradle-plugin applied last'
+        'gradle-plugin-apply-order'  | [APPLY_JAVA_GRADLE_PLUGIN_FIRST: 'true'] | false             | 'Gradle plugin project, java-gradle-plugin applied first'
+        'gradle-plugin-apply-order'  | [PUBLISH_SHARED_ARTIFACTS: 'true']       | true              | 'publications sharing artifacts'
     }
 
     /** Whether the first task finished before the second started, using timestamps unaffected by console buffering */
@@ -105,7 +105,7 @@ class ReleaseSigningSpec extends GradleSpecification {
         toCleanup << repository
 
         and:
-        GradleRunner runner = signingRelease(setupExample('grails-plugin-project'))
+        GradleRunner runner = signingRelease(setupExample('grails-plugin-descriptor-existing-file'))
         runner = setGradleProperty('mavenPublishUrl', repository.absolutePath, runner)
 
         and: 'the grails-plugin.xml exists: without the Grails plugin Gradle plugin, it is only published when it does at configuration time'
@@ -115,7 +115,7 @@ class ReleaseSigningSpec extends GradleSpecification {
         executeTask('publish', runner)
 
         then: 'the grails-plugin.xml is published and signed'
-        File publishedPluginXml = new File(repository, 'org/grails/example/grails-plugin-project/0.0.1/grails-plugin-project-0.0.1-plugin.xml')
+        File publishedPluginXml = new File(repository, 'org/grails/example/grails-plugin-descriptor-existing-file/0.0.1/grails-plugin-descriptor-existing-file-0.0.1-plugin.xml')
         publishedPluginXml.text == '<plugin name="grails-plugin-project"/>'
         signatureVerifies(publishedPluginXml)
 
@@ -129,14 +129,14 @@ class ReleaseSigningSpec extends GradleSpecification {
         toCleanup << repository
 
         and:
-        GradleRunner runner = signingRelease(setupExample('grails-plugin-descriptor'))
+        GradleRunner runner = signingRelease(setupExample('grails-plugin-descriptor-from-compile'))
         runner = setGradleProperty('mavenPublishUrl', repository.absolutePath, runner)
 
         when: 'publishing without having compiled anything before'
         executeTask('publish', runner)
 
         then:
-        File publishedPluginXml = new File(repository, 'org/grails/example/grails-plugin-descriptor/0.0.1/grails-plugin-descriptor-0.0.1-plugin.xml')
+        File publishedPluginXml = new File(repository, 'org/grails/example/grails-plugin-descriptor-from-compile/0.0.1/grails-plugin-descriptor-from-compile-0.0.1-plugin.xml')
         publishedPluginXml.text.contains("<plugin name='descriptorPlugin' version='0.0.1'")
         signatureVerifies(publishedPluginXml)
         !new File(runner.projectDir, 'build/classes/groovy/main/META-INF/grails-plugin.xml.asc').exists()

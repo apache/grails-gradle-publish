@@ -96,40 +96,42 @@ through `pluginManagement` in its settings script.
 
 These twenty-nine are smaller fixtures of the functional tests. Each covers one project layout or one edge case,
 and several are edited by the tests that run them, so read them for how the plugin behaves in that situation rather
-than as templates. A name ending in `-legacy-apply` or `-plugins-block` says how the plugin is applied: with a
-`buildscript { }` classpath and `apply plugin:`, or in the `plugins { }` block.
+than as templates. A name ending in `-legacy-apply` or `-classpath-plugins-block` says how the plugin is applied. Both put the plugin
+on a `buildscript { }` classpath; the first applies it with `apply plugin:`, the second names it in the `plugins { }`
+block without a version, which Gradle resolves from that classpath. (The starting points above use the `plugins { }`
+block with `pluginManagement` instead.)
 
 | Example | Demonstrates |
 |---------|--------------|
-| [simple-project](simple-project) | A Groovy and Java project applying the plugin with a `buildscript` classpath and `apply plugin:`; `simple-library` without the `plugins { }` block. |
-| [groovy-only-project](groovy-only-project) | Groovy sources only: jar, sources jar and a javadoc jar built from the groovydoc. |
-| [java-only-project](java-only-project) | Java sources only, without the `groovy` plugin, applied with `apply plugin:`; the javadoc jar is built by `javadoc`. |
-| [non-groovy-java-sources-included](non-groovy-java-sources-included) | Java sources and a resource file next to the Groovy sources: all of them are in the sources jar. |
-| [organization](organization) | `organization { }` in `grailsPublish`, written to the pom. |
-| [groovy-doc-disabled](groovy-doc-disabled) | A Groovy project with `groovydoc.enabled = false`: publishing fails, saying that the groovydoc is needed for the javadoc jar. |
-| [java-already-configured](java-already-configured) | A project that called `withSourcesJar()` and `withJavadocJar()` itself before applying the plugin, with jars failing on duplicate entries. |
-| [stale-javadoc-output](stale-javadoc-output) | What goes into the javadoc jar of a Groovy project: the groovydoc, and nothing left in the output directory of the disabled `javadoc` task. |
-| [explicit-jar-creation-without-gradle-assistance](explicit-jar-creation-without-gradle-assistance) | A build registering `sourcesJar` and `javadocJar` itself with `tasks.register`; the plugin keeps and publishes them. |
+| [legacy-apply-library](legacy-apply-library) | A Groovy and Java project applying the plugin with a `buildscript` classpath and `apply plugin:`; `simple-library` without the `plugins { }` block. |
+| [groovy-only-library](groovy-only-library) | Groovy sources only: jar, sources jar and a javadoc jar built from the groovydoc. |
+| [java-only-library](java-only-library) | Java sources only, without the `groovy` plugin, applied with `apply plugin:`; the javadoc jar is built by `javadoc`. |
+| [sources-jar-with-resources](sources-jar-with-resources) | Java sources and a resource file next to the Groovy sources: all of them are in the sources jar. |
+| [pom-organization](pom-organization) | `organization { }` in `grailsPublish`, written to the pom. |
+| [groovydoc-disabled](groovydoc-disabled) | A Groovy project with `groovydoc.enabled = false`: publishing fails, saying that the groovydoc is needed for the javadoc jar. |
+| [sources-and-javadoc-jars-preconfigured](sources-and-javadoc-jars-preconfigured) | A project that called `withSourcesJar()` and `withJavadocJar()` itself before applying the plugin, with jars failing on duplicate entries. |
+| [javadoc-jar-stale-output](javadoc-jar-stale-output) | What goes into the javadoc jar of a Groovy project: the groovydoc, and nothing left in the output directory of the disabled `javadoc` task. |
+| [sources-and-javadoc-jars-registered-by-build](sources-and-javadoc-jars-registered-by-build) | A build registering `sourcesJar` and `javadocJar` itself with `tasks.register`; the plugin keeps and publishes them. |
 | [multiple-source-sets](multiple-source-sets) | A second source set copied into the main classes: the jar and the sources jar cover both source sets. |
 | [test-sources-legacy-apply](test-sources-legacy-apply) | `publishTestSources = true` with `apply plugin:`; the `testSourcesJar` task and the configuration cache. |
 | [additional-publication-legacy-apply](additional-publication-legacy-apply) | The `cli` companion artifact with `apply plugin:`; also the fixture for a component that contains class directories, which is refused. |
-| [gradle-plugin-project](gradle-plugin-project) | A Gradle plugin with `java-gradle-plugin` applied before or after the plugin (`APPLY_JAVA_GRADLE_PLUGIN_FIRST`), and two publications sharing artifacts (`PUBLISH_SHARED_ARTIFACTS`). |
-| [grails-plugin-project](grails-plugin-project) | A `grails-plugin.xml` written by `compileGroovy` with nothing pointing the plugin at it: published only when it exists at configuration time. |
-| [grails-plugin-descriptor](grails-plugin-descriptor) | The plugin id `org.apache.grails.gradle.grails-plugin` applied (a stand-in in `buildSrc`): the descriptor is published from a clean checkout. |
+| [gradle-plugin-apply-order](gradle-plugin-apply-order) | A Gradle plugin with `java-gradle-plugin` applied before or after the plugin (`APPLY_JAVA_GRADLE_PLUGIN_FIRST`), and two publications sharing artifacts (`PUBLISH_SHARED_ARTIFACTS`). |
+| [grails-plugin-descriptor-existing-file](grails-plugin-descriptor-existing-file) | A `grails-plugin.xml` written by `compileGroovy` with nothing pointing the plugin at it: published only when it exists at configuration time. |
+| [grails-plugin-descriptor-from-compile](grails-plugin-descriptor-from-compile) | The plugin id `org.apache.grails.gradle.grails-plugin` applied (a stand-in in `buildSrc`): the descriptor is published from a clean checkout. |
 | [platform-managed-versions](platform-managed-versions) | Versionless dependencies managed by a platform, on the main and the test fixtures classpaths; the versions are published also from a reused configuration cache entry. |
 | [properties-from-parent-project](properties-from-parent-project) | `githubSlug` from the root `gradle.properties`, and a publish type set in the `ext` of the root project, read by the plugin applied in a subproject. |
-| [multi-project-no-subproject-build-gradle-publish-all](multi-project-no-subproject-build-gradle-publish-all) | Two subprojects without build scripts, both published from a `subprojects { }` block of the root with `apply plugin:`. |
-| [multi-project-no-subproject-build-gradle-publish-per-project](multi-project-no-subproject-build-gradle-publish-per-project) | The same layout with the plugin applied to one of the two subprojects only; the other is not published. |
-| [multi-project-plugins-applied-parent](multi-project-plugins-applied-parent) | The root applies `java-library`, `groovy` and then the plugin to one subproject; the subprojects have no build script. |
-| [multi-project-plugins-applied-child](multi-project-plugins-applied-child) | The root applies the plugin to a subproject before that subproject applies `java-library` and `groovy` in its own build script. |
-| [multi-project-with-subproject-gradle-legacy-apply](multi-project-with-subproject-gradle-legacy-apply) | Subprojects with their own build scripts; one applies the plugin there with `apply plugin:`, from the `buildscript` classpath of the root. |
-| [multi-project-with-subproject-gradle-plugins-block](multi-project-with-subproject-gradle-plugins-block) | The same with the plugin in the `plugins { }` block of the subproject. |
-| [multi-project-parent-child-setup-per-project-parent-published-legacy-apply](multi-project-parent-child-setup-per-project-parent-published-legacy-apply) | A parent project with sources of its own and a child: the parent applies the plugin (`apply plugin:`) and is published, the child is not. |
-| [multi-project-parent-child-setup-per-project-parent-published-plugins-block](multi-project-parent-child-setup-per-project-parent-published-plugins-block) | The same with the `plugins { }` block. |
-| [multi-project-parent-child-setup-per-project-child-published-legacy-apply](multi-project-parent-child-setup-per-project-child-published-legacy-apply) | A parent project with sources of its own and a child: the child applies the plugin (`apply plugin:`) and is published, the parent is not. |
-| [multi-project-parent-child-setup-per-project-child-published-plugins-block](multi-project-parent-child-setup-per-project-child-published-plugins-block) | The same with the `plugins { }` block. |
-| [child-project-with-unrelated-parent-legacy-apply](child-project-with-unrelated-parent-legacy-apply) | A published single project (`apply plugin:`) and a separate build in `otherProject/` that includes it as a composite build without publishing. |
-| [child-project-with-unrelated-parent-plugins-block](child-project-with-unrelated-parent-plugins-block) | The same with the `plugins { }` block; also the fixture for a version set after the plugin is applied, or never set. |
+| [multi-project-root-applies-to-all](multi-project-root-applies-to-all) | Two subprojects without build scripts, both published from a `subprojects { }` block of the root with `apply plugin:`. |
+| [multi-project-root-applies-to-one](multi-project-root-applies-to-one) | The same layout with the plugin applied to one of the two subprojects only; the other is not published. |
+| [multi-project-root-applies-to-one-with-java-sources](multi-project-root-applies-to-one-with-java-sources) | The root applies `java-library`, `groovy` and then the plugin to one subproject; the subprojects have no build script. |
+| [multi-project-root-applies-before-component-plugins](multi-project-root-applies-before-component-plugins) | The root applies the plugin to a subproject before that subproject applies `java-library` and `groovy` in its own build script. |
+| [multi-project-subproject-applies-legacy-apply](multi-project-subproject-applies-legacy-apply) | Subprojects with their own build scripts; one applies the plugin there with `apply plugin:`, from the `buildscript` classpath of the root. |
+| [multi-project-subproject-applies-classpath-plugins-block](multi-project-subproject-applies-classpath-plugins-block) | The same with the plugin in the `plugins { }` block of the subproject. |
+| [parent-published-child-not-legacy-apply](parent-published-child-not-legacy-apply) | A parent project with sources of its own and a child: the parent applies the plugin (`apply plugin:`) and is published, the child is not. |
+| [parent-published-child-not-classpath-plugins-block](parent-published-child-not-classpath-plugins-block) | The same with the `plugins { }` block. |
+| [child-published-parent-not-legacy-apply](child-published-parent-not-legacy-apply) | A parent project with sources of its own and a child: the child applies the plugin (`apply plugin:`) and is published, the parent is not. |
+| [child-published-parent-not-classpath-plugins-block](child-published-parent-not-classpath-plugins-block) | The same with the `plugins { }` block. |
+| [included-in-composite-build-legacy-apply](included-in-composite-build-legacy-apply) | A published single project (`apply plugin:`) and a separate build in `otherProject/` that includes it as a composite build without publishing. |
+| [included-in-composite-build-classpath-plugins-block](included-in-composite-build-classpath-plugins-block) | The same with the `plugins { }` block; also the fixture for a version set after the plugin is applied, or never set. |
 
 Publishing targets
 ------------------

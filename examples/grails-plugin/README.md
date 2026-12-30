@@ -33,7 +33,7 @@ A project with a Grails plugin descriptor, `META-INF/grails-plugin.xml`, publish
 Published: the jar (which contains `META-INF/grails-plugin.xml`), sources jar, javadoc jar, pom, module metadata and
 the `-plugin.xml` artifact.
 
-`grails-plugin-descriptor` and `grails-plugin-project` show the two other ways a descriptor is found.
+`grails-plugin-descriptor-from-compile` and `grails-plugin-descriptor-existing-file` show the two other ways a descriptor is found.
 
 ## Run it
 

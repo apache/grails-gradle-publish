@@ -34,7 +34,7 @@ metadata) through the `pluginMaven` publication, and the plugin marker
 `org.grails.example.hello:org.grails.example.hello.gradle.plugin`, whose pom depends on it. There is no `maven`
 publication.
 
-`gradle-plugin-project` covers the same with `apply plugin:`, in both application orders.
+`gradle-plugin-apply-order` covers the same with `apply plugin:`, in both application orders.
 
 ## Run it
 
